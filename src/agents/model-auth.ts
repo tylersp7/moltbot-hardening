@@ -126,6 +126,54 @@ export type ResolvedProviderAuth = {
   mode: "api-key" | "oauth" | "token" | "aws-sdk";
 };
 
+/** Cache entry for resolved provider auth */
+type AuthCacheEntry = {
+  result: ResolvedProviderAuth;
+  expiresAt: number;
+};
+
+/** In-memory cache for resolved provider auth with TTL */
+const authCache = new Map<string, AuthCacheEntry>();
+
+/** Default TTL for cached auth in ms (30 seconds for API keys, 10 seconds for OAuth) */
+const AUTH_CACHE_TTL_API_KEY = 30_000;
+const AUTH_CACHE_TTL_OAUTH = 10_000;
+
+/** Build cache key from provider params */
+function buildAuthCacheKey(params: {
+  provider: string;
+  profileId?: string;
+  preferredProfile?: string;
+  agentDir?: string;
+}): string {
+  return [
+    params.provider,
+    params.profileId ?? "",
+    params.preferredProfile ?? "",
+    params.agentDir ?? "",
+  ].join("\0");
+}
+
+/** Get TTL based on auth mode */
+function getAuthCacheTtl(mode: ResolvedProviderAuth["mode"]): number {
+  return mode === "oauth" || mode === "token" ? AUTH_CACHE_TTL_OAUTH : AUTH_CACHE_TTL_API_KEY;
+}
+
+/** Clear expired entries from the auth cache */
+function pruneAuthCache(): void {
+  const now = Date.now();
+  for (const [key, entry] of authCache) {
+    if (entry.expiresAt <= now) {
+      authCache.delete(key);
+    }
+  }
+}
+
+/** Clear the auth cache (for testing) */
+export function clearAuthCacheForTest(): void {
+  authCache.clear();
+}
+
 export async function resolveApiKeyForProvider(params: {
   provider: string;
   cfg?: MoltbotConfig;
@@ -133,9 +181,37 @@ export async function resolveApiKeyForProvider(params: {
   preferredProfile?: string;
   store?: AuthProfileStore;
   agentDir?: string;
+  /** Skip cache lookup (useful when refreshing credentials) */
+  skipCache?: boolean;
 }): Promise<ResolvedProviderAuth> {
   const { provider, cfg, profileId, preferredProfile } = params;
+
+  // Check cache first (unless explicitly skipped)
+  if (!params.skipCache) {
+    const cacheKey = buildAuthCacheKey(params);
+    const cached = authCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.result;
+    }
+    // Prune periodically (every 100 lookups)
+    if (authCache.size > 100) {
+      pruneAuthCache();
+    }
+  }
+
   const store = params.store ?? ensureAuthProfileStore(params.agentDir);
+  const cacheKey = buildAuthCacheKey(params);
+
+  // Helper to cache and return result
+  const cacheAndReturn = (result: ResolvedProviderAuth): ResolvedProviderAuth => {
+    if (!params.skipCache) {
+      authCache.set(cacheKey, {
+        result,
+        expiresAt: Date.now() + getAuthCacheTtl(result.mode),
+      });
+    }
+    return result;
+  };
 
   if (profileId) {
     const resolved = await resolveApiKeyForProfile({
@@ -148,17 +224,17 @@ export async function resolveApiKeyForProvider(params: {
       throw new Error(`No credentials found for profile "${profileId}".`);
     }
     const mode = store.profiles[profileId]?.type;
-    return {
+    return cacheAndReturn({
       apiKey: resolved.apiKey,
       profileId,
       source: `profile:${profileId}`,
       mode: mode === "oauth" ? "oauth" : mode === "token" ? "token" : "api-key",
-    };
+    });
   }
 
   const authOverride = resolveProviderAuthOverride(cfg, provider);
   if (authOverride === "aws-sdk") {
-    return resolveAwsSdkAuthInfo();
+    return cacheAndReturn(resolveAwsSdkAuthInfo());
   }
 
   const order = resolveAuthProfileOrder({
@@ -177,28 +253,28 @@ export async function resolveApiKeyForProvider(params: {
       });
       if (resolved) {
         const mode = store.profiles[candidate]?.type;
-        return {
+        return cacheAndReturn({
           apiKey: resolved.apiKey,
           profileId: candidate,
           source: `profile:${candidate}`,
           mode: mode === "oauth" ? "oauth" : mode === "token" ? "token" : "api-key",
-        };
+        });
       }
     } catch {}
   }
 
   const envResolved = resolveEnvApiKey(provider);
   if (envResolved) {
-    return {
+    return cacheAndReturn({
       apiKey: envResolved.apiKey,
       source: envResolved.source,
       mode: envResolved.source.includes("OAUTH_TOKEN") ? "oauth" : "api-key",
-    };
+    });
   }
 
   const customKey = getCustomProviderApiKey(cfg, provider);
   if (customKey) {
-    return { apiKey: customKey, source: "models.json", mode: "api-key" };
+    return cacheAndReturn({ apiKey: customKey, source: "models.json", mode: "api-key" });
   }
 
   const normalized = normalizeProviderId(provider);

@@ -249,6 +249,44 @@ describe("ToolExecutionTracker", () => {
       expect(tracker.getToolMetrics("read")!.totalExecutions).toBe(3);
     });
   });
+
+  describe("shouldAvoidTool", () => {
+    it("should not avoid tools with no metrics", () => {
+      const result = tracker.shouldAvoidTool("unknown_tool");
+      expect(result.avoid).toBe(false);
+    });
+
+    it("should not avoid tools with good success rate", () => {
+      tracker.recordSuccess("good_tool", undefined, 100);
+      tracker.recordSuccess("good_tool", undefined, 100);
+      tracker.recordSuccess("good_tool", undefined, 100);
+
+      const result = tracker.shouldAvoidTool("good_tool");
+      expect(result.avoid).toBe(false);
+    });
+
+    it("should avoid tools in failure state", () => {
+      // Trigger consecutive failures to reach failure state
+      for (let i = 0; i < 5; i++) {
+        tracker.recordFailure("failing_tool", "connection error");
+      }
+
+      const result = tracker.shouldAvoidTool("failing_tool");
+      expect(result.avoid).toBe(true);
+      expect(result.reason).toContain("consecutive failures");
+    });
+
+    it("should include common error in reason when avoiding", () => {
+      for (let i = 0; i < 5; i++) {
+        tracker.recordFailure("error_tool", "rate limit exceeded");
+      }
+
+      const result = tracker.shouldAvoidTool("error_tool");
+      expect(result.avoid).toBe(true);
+      // Error gets classified to "rate_limit" category
+      expect(result.reason).toContain("rate_limit");
+    });
+  });
 });
 
 describe("getToolExecutionTracker", () => {

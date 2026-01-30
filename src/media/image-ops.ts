@@ -125,10 +125,18 @@ async function putToImageCache(cacheKey: string, entry: ImageCacheEntry): Promis
   }
 }
 
+export type ImageCacheCleanupStats = {
+  filesDeleted: number;
+  bytesFreed: number;
+};
+
 /**
  * Clean expired image cache entries.
  */
-export async function cleanImageCache(): Promise<void> {
+export async function cleanImageCache(): Promise<ImageCacheCleanupStats> {
+  let filesDeleted = 0;
+  let bytesFreed = 0;
+
   try {
     const cacheDir = resolveImageCacheDir();
     const entries = await fs.readdir(cacheDir).catch(() => []);
@@ -140,13 +148,23 @@ export async function cleanImageCache(): Promise<void> {
         const stat = await fs.stat(full).catch(() => null);
         if (!stat) return;
         if (now - stat.mtimeMs > IMAGE_CACHE_TTL_MS) {
-          await fs.rm(full).catch(() => {});
+          const size = stat.size;
+          const removed = await fs
+            .rm(full)
+            .then(() => true)
+            .catch(() => false);
+          if (removed) {
+            filesDeleted++;
+            bytesFreed += size;
+          }
         }
       }),
     );
   } catch {
     // Ignore cleanup errors
   }
+
+  return { filesDeleted, bytesFreed };
 }
 
 /**

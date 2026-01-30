@@ -41,6 +41,39 @@ describe("ModelPerformanceTracker", () => {
       const summary = tracker.getModelSummary("gemini");
       expect(summary!.consecutiveFailures).toBe(0);
     });
+
+    it("should track token usage when provided", () => {
+      tracker.recordSuccess("claude-opus", "chat", 500, {
+        input: 1000,
+        output: 500,
+        cacheRead: 200,
+        cacheWrite: 100,
+      });
+
+      const summary = tracker.getModelSummary("claude-opus");
+      expect(summary!.tokenUsage.totalInputTokens).toBe(1000);
+      expect(summary!.tokenUsage.totalOutputTokens).toBe(500);
+      expect(summary!.tokenUsage.totalCacheReadTokens).toBe(200);
+      expect(summary!.tokenUsage.totalCacheWriteTokens).toBe(100);
+    });
+
+    it("should accumulate token usage across multiple requests", () => {
+      tracker.recordSuccess("gpt-5", "chat", 100, { input: 500, output: 200 });
+      tracker.recordSuccess("gpt-5", "chat", 100, { input: 600, output: 300 });
+      tracker.recordSuccess("gpt-5", "chat", 100, { input: 400, output: 100 });
+
+      const summary = tracker.getModelSummary("gpt-5");
+      expect(summary!.tokenUsage.totalInputTokens).toBe(1500);
+      expect(summary!.tokenUsage.totalOutputTokens).toBe(600);
+    });
+
+    it("should handle missing usage fields gracefully", () => {
+      tracker.recordSuccess("gemini", "chat", 100, { input: 1000 });
+
+      const summary = tracker.getModelSummary("gemini");
+      expect(summary!.tokenUsage.totalInputTokens).toBe(1000);
+      expect(summary!.tokenUsage.totalOutputTokens).toBe(0);
+    });
   });
 
   describe("recordFailure", () => {
@@ -202,6 +235,28 @@ describe("ModelPerformanceTracker", () => {
     });
   });
 
+  describe("getAggregatedTokenUsage", () => {
+    it("should aggregate token usage across all models", () => {
+      tracker.recordSuccess("model-a", "chat", 100, { input: 1000, output: 500 });
+      tracker.recordSuccess("model-b", "chat", 100, { input: 2000, output: 1000 });
+      tracker.recordSuccess("model-a", "chat", 100, { input: 500, output: 250 });
+
+      const usage = tracker.getAggregatedTokenUsage();
+      expect(usage.totalInputTokens).toBe(3500);
+      expect(usage.totalOutputTokens).toBe(1750);
+      expect(usage.byModel["model-a"].inputTokens).toBe(1500);
+      expect(usage.byModel["model-b"].inputTokens).toBe(2000);
+    });
+
+    it("should return empty aggregates when no usage tracked", () => {
+      tracker.recordSuccess("model-a", "chat", 100);
+
+      const usage = tracker.getAggregatedTokenUsage();
+      expect(usage.totalInputTokens).toBe(0);
+      expect(usage.totalOutputTokens).toBe(0);
+    });
+  });
+
   describe("applyDecay", () => {
     it("should decay metrics over time", () => {
       // Record many requests
@@ -293,5 +348,194 @@ describe("hashContent", () => {
   it("should produce 16-character hashes", () => {
     const hash = hashContent("test content");
     expect(hash.length).toBe(16);
+  });
+});
+
+describe("Quality Signals", () => {
+  let tracker: ModelPerformanceTracker;
+
+  beforeEach(() => {
+    tracker = new ModelPerformanceTracker();
+  });
+
+  describe("recordSuccess with quality signals", () => {
+    it("should track truncated responses", () => {
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { truncated: true });
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { truncated: false });
+
+      const summary = tracker.getModelSummary("model-a");
+      expect(summary!.qualitySignals.truncatedResponses).toBe(1);
+    });
+
+    it("should track tool call counts", () => {
+      tracker.recordSuccess("model-a", "tool_use", 100, undefined, {
+        toolCallCount: 3,
+        failedToolCalls: 1,
+      });
+      tracker.recordSuccess("model-a", "tool_use", 100, undefined, {
+        toolCallCount: 2,
+        failedToolCalls: 0,
+      });
+
+      const summary = tracker.getModelSummary("model-a");
+      expect(summary!.qualitySignals.totalToolCalls).toBe(5);
+      expect(summary!.qualitySignals.failedToolCalls).toBe(1);
+    });
+
+    it("should track retry counts", () => {
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { retryCount: 2 });
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { retryCount: 1 });
+
+      const summary = tracker.getModelSummary("model-a");
+      expect(summary!.qualitySignals.totalRetries).toBe(3);
+    });
+
+    it("should track parse errors", () => {
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { hadParseErrors: true });
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { hadParseErrors: false });
+
+      const summary = tracker.getModelSummary("model-a");
+      expect(summary!.qualitySignals.parseErrorResponses).toBe(1);
+    });
+  });
+
+  describe("getQualitySignals", () => {
+    it("should return null for unknown models", () => {
+      expect(tracker.getQualitySignals("unknown")).toBeNull();
+    });
+
+    it("should return null for models with no successes", () => {
+      tracker.recordFailure("failing-model", "chat", "timeout");
+      expect(tracker.getQualitySignals("failing-model")).toBeNull();
+    });
+
+    it("should calculate truncation rate", () => {
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { truncated: true });
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { truncated: true });
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { truncated: false });
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { truncated: false });
+
+      const signals = tracker.getQualitySignals("model-a");
+      expect(signals!.truncationRate).toBe(0.5);
+    });
+
+    it("should calculate tool call success rate", () => {
+      tracker.recordSuccess("model-a", "tool_use", 100, undefined, {
+        toolCallCount: 10,
+        failedToolCalls: 2,
+      });
+
+      const signals = tracker.getQualitySignals("model-a");
+      expect(signals!.toolCallSuccessRate).toBe(0.8);
+    });
+
+    it("should calculate average retries per success", () => {
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { retryCount: 3 });
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { retryCount: 1 });
+
+      const signals = tracker.getQualitySignals("model-a");
+      expect(signals!.avgRetriesPerSuccess).toBe(2);
+    });
+
+    it("should calculate output efficiency", () => {
+      tracker.recordSuccess("model-a", "chat", 100, { input: 1000, output: 500 });
+
+      const signals = tracker.getQualitySignals("model-a");
+      expect(signals!.outputEfficiency).toBe(0.5);
+    });
+  });
+
+  describe("getQualityAdjustedScore", () => {
+    it("should return base reliability for models without quality data", () => {
+      tracker.recordSuccess("model-a", "chat", 100);
+
+      const base = tracker.getReliabilityScore("model-a");
+      const adjusted = tracker.getQualityAdjustedScore("model-a");
+
+      // No quality signals = no penalty
+      expect(adjusted).toBe(base);
+    });
+
+    it("should penalize high truncation rate", () => {
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { truncated: true });
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { truncated: true });
+
+      const base = tracker.getReliabilityScore("model-a");
+      const adjusted = tracker.getQualityAdjustedScore("model-a");
+
+      expect(adjusted).toBeLessThan(base);
+    });
+
+    it("should penalize failed tool calls", () => {
+      tracker.recordSuccess("model-a", "tool_use", 100, undefined, {
+        toolCallCount: 10,
+        failedToolCalls: 5,
+      });
+
+      const base = tracker.getReliabilityScore("model-a");
+      const adjusted = tracker.getQualityAdjustedScore("model-a");
+
+      expect(adjusted).toBeLessThan(base);
+    });
+
+    it("should penalize parse errors", () => {
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { hadParseErrors: true });
+
+      const base = tracker.getReliabilityScore("model-a");
+      const adjusted = tracker.getQualityAdjustedScore("model-a");
+
+      expect(adjusted).toBeLessThan(base);
+    });
+
+    it("should have minimum score floor", () => {
+      // Record many quality issues
+      for (let i = 0; i < 10; i++) {
+        tracker.recordSuccess("model-a", "chat", 100, undefined, {
+          truncated: true,
+          hadParseErrors: true,
+          toolCallCount: 5,
+          failedToolCalls: 5,
+          retryCount: 5,
+        });
+      }
+
+      const adjusted = tracker.getQualityAdjustedScore("model-a");
+      // Should not go below 50% of base (the 0.5 floor)
+      expect(adjusted).toBeGreaterThanOrEqual(0.5 * tracker.getReliabilityScore("model-a"));
+    });
+  });
+
+  describe("model summary includes quality signals", () => {
+    it("should include qualityAdjustedScore in summary", () => {
+      tracker.recordSuccess("model-a", "chat", 100, undefined, { truncated: true });
+
+      const summary = tracker.getModelSummary("model-a");
+      expect(summary!.qualityAdjustedScore).toBeDefined();
+      expect(summary!.qualityAdjustedScore).toBeLessThanOrEqual(summary!.reliabilityScore);
+    });
+  });
+
+  describe("decay applies to quality signals", () => {
+    it("should decay quality signal counts", () => {
+      for (let i = 0; i < 100; i++) {
+        tracker.recordSuccess("model-a", "chat", 100, undefined, {
+          truncated: true,
+          toolCallCount: 1,
+          failedToolCalls: 1,
+          retryCount: 1,
+          hadParseErrors: true,
+        });
+      }
+
+      const before = tracker.getModelSummary("model-a")!.qualitySignals;
+      tracker.applyDecay();
+      const after = tracker.getModelSummary("model-a")!.qualitySignals;
+
+      expect(after.truncatedResponses).toBeLessThan(before.truncatedResponses);
+      expect(after.totalToolCalls).toBeLessThan(before.totalToolCalls);
+      expect(after.failedToolCalls).toBeLessThan(before.failedToolCalls);
+      expect(after.totalRetries).toBeLessThan(before.totalRetries);
+      expect(after.parseErrorResponses).toBeLessThan(before.parseErrorResponses);
+    });
   });
 });

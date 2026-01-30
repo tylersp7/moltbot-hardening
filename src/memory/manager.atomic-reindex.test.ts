@@ -80,13 +80,13 @@ describe("memory manager atomic reindex", () => {
     manager = result.manager;
 
     await manager.sync({ force: true });
-    const before = await manager.search("Hello");
+    const { results: before } = await manager.search("Hello");
     expect(before.length).toBeGreaterThan(0);
 
     shouldFail = true;
     await expect(manager.sync({ force: true })).rejects.toThrow("embedding failure");
 
-    const after = await manager.search("Hello");
+    const { results: after } = await manager.search("Hello");
     expect(after.length).toBeGreaterThan(0);
   });
 });

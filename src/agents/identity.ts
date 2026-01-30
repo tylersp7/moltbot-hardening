@@ -1,4 +1,5 @@
 import type { MoltbotConfig, HumanDelayConfig, IdentityConfig } from "../config/config.js";
+import { logVerbose } from "../globals.js";
 import { resolveAgentConfig } from "./agent-scope.js";
 
 const DEFAULT_ACK_REACTION = "👀";
@@ -28,13 +29,24 @@ export function resolveIdentityName(cfg: MoltbotConfig, agentId: string): string
   return resolveAgentIdentity(cfg, agentId)?.name?.trim() || undefined;
 }
 
+let warnedLegacyMessagePrefix = false;
+
 export function resolveMessagePrefix(
   cfg: MoltbotConfig,
   agentId: string,
   opts?: { configured?: string; hasAllowFrom?: boolean; fallback?: string },
 ): string {
-  const configured = opts?.configured ?? cfg.messages?.messagePrefix;
-  if (configured !== undefined) return configured;
+  if (opts?.configured !== undefined) return opts.configured;
+  if (cfg.messages?.messagePrefix !== undefined) {
+    if (!warnedLegacyMessagePrefix) {
+      warnedLegacyMessagePrefix = true;
+      logVerbose(
+        "Deprecated: messages.messagePrefix is deprecated. " +
+          "Use channels.whatsapp.messagePrefix instead.",
+      );
+    }
+    return cfg.messages.messagePrefix;
+  }
 
   const hasAllowFrom = opts?.hasAllowFrom === true;
   if (hasAllowFrom) return "";

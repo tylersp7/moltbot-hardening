@@ -22,6 +22,11 @@ import { isSubagentSessionKey } from "../../../routing/session-key.js";
 import { resolveUserPath } from "../../../utils.js";
 import { createCacheTrace } from "../../cache-trace.js";
 import { createAnthropicPayloadLogger } from "../../anthropic-payload-log.js";
+import {
+  getModelPerformanceTracker,
+  inferQueryType,
+  type TokenUsage,
+} from "../../model-performance-tracker.js";
 import { resolveMoltbotAgentDir } from "../../agent-paths.js";
 import { resolveSessionAgentIds } from "../../agent-scope.js";
 import { makeBootstrapWarn, resolveBootstrapContextForRun } from "../../bootstrap-files.js";
@@ -732,6 +737,7 @@ export async function runEmbeddedAttempt(
           );
         }
 
+        let hasImages = false;
         try {
           // Detect and load images referenced in the prompt for vision-capable models.
           // This eliminates the need for an explicit "view" tool call by injecting
@@ -765,6 +771,9 @@ export async function runEmbeddedAttempt(
             note: `images: prompt=${imageResult.images.length} history=${imageResult.historyImagesByIndex.size}`,
           });
 
+          // Track if images are being used for ML feedback
+          hasImages = imageResult.images.length > 0;
+
           const shouldTrackCacheTtl =
             params.config?.agents?.defaults?.contextPruning?.mode === "cache-ttl" &&
             isCacheTtlEligibleProvider(params.provider, params.modelId);
@@ -786,9 +795,44 @@ export async function runEmbeddedAttempt(
         } catch (err) {
           promptError = err;
         } finally {
+          const promptDurationMs = Date.now() - promptStartedAt;
           log.debug(
-            `embedded run prompt end: runId=${params.runId} sessionId=${params.sessionId} durationMs=${Date.now() - promptStartedAt}`,
+            `embedded run prompt end: runId=${params.runId} sessionId=${params.sessionId} durationMs=${promptDurationMs}`,
           );
+
+          // Track model performance for ML feedback loop
+          const modelTracker = getModelPerformanceTracker();
+          const modelId = `${params.provider}/${params.modelId}`;
+          const queryType = inferQueryType({
+            hasTools: !params.disableTools && tools.length > 0,
+            hasImages,
+            hasThinking: params.thinkLevel === "high" || params.thinkLevel === "medium",
+          });
+
+          if (promptError) {
+            const errorType =
+              promptError instanceof Error && promptError.name === "AbortError"
+                ? "timeout"
+                : promptError instanceof Error && promptError.message?.includes("rate")
+                  ? "rate_limit"
+                  : "unknown";
+            modelTracker.recordFailure(modelId, queryType, errorType);
+          } else {
+            // Extract usage from last assistant message for token tracking
+            const messages = activeSession.messages;
+            const lastMsg = messages.length > 0 ? messages[messages.length - 1] : undefined;
+            const rawUsage =
+              lastMsg?.role === "assistant" ? (lastMsg as AssistantMessage).usage : undefined;
+            const usage: TokenUsage | undefined = rawUsage
+              ? {
+                  input: (rawUsage as { input?: number }).input,
+                  output: (rawUsage as { output?: number }).output,
+                  cacheRead: (rawUsage as { cacheRead?: number }).cacheRead,
+                  cacheWrite: (rawUsage as { cacheWrite?: number }).cacheWrite,
+                }
+              : undefined;
+            modelTracker.recordSuccess(modelId, queryType, promptDurationMs, usage);
+          }
         }
 
         try {

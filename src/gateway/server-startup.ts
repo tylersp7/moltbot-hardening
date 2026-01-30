@@ -5,6 +5,9 @@ import {
   resolveConfiguredModelRef,
   resolveHooksGmailModel,
 } from "../agents/model-selection.js";
+import { getModelPerformanceTracker } from "../agents/model-performance-tracker.js";
+import { getToolExecutionTracker } from "../agents/tool-execution-tracker.js";
+import { loadAllTrackers } from "../agents/tracker-persistence.js";
 import type { CliDeps } from "../cli/deps.js";
 import type { loadConfig } from "../config/config.js";
 import { isTruthyEnvValue } from "../infra/env.js";
@@ -38,6 +41,29 @@ export async function startGatewaySidecars(params: {
   logChannels: { info: (msg: string) => void; error: (msg: string) => void };
   logBrowser: { error: (msg: string) => void };
 }) {
+  // Load ML feedback tracker data from previous sessions.
+  try {
+    loadAllTrackers();
+  } catch (err) {
+    params.log.warn(`failed to load ML trackers: ${String(err)}`);
+  }
+
+  // Register alert callbacks to log failure state changes.
+  getModelPerformanceTracker().onAlert((event) => {
+    if (event.type === "failure_state_entered") {
+      params.log.warn(
+        `model ${event.modelId} entered failure state (${event.consecutiveFailures} consecutive failures)`,
+      );
+    }
+  });
+  getToolExecutionTracker().onAlert((event) => {
+    if (event.type === "failure_state_entered") {
+      params.log.warn(
+        `tool ${event.toolName} entered failure state (${event.consecutiveFailures} consecutive failures${event.commonError ? `: ${event.commonError}` : ""})`,
+      );
+    }
+  });
+
   // Start clawd browser control server (unless disabled via config).
   let browserControl: Awaited<ReturnType<typeof startBrowserControlServerIfEnabled>> = null;
   try {

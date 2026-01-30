@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   listNativeCommandSpecs,
   listNativeCommandSpecsForConfig,
@@ -205,6 +205,15 @@ describe("createTelegramBot", () => {
   });
   afterEach(() => {
     process.env.TZ = ORIGINAL_TZ;
+  });
+
+  afterAll(() => {
+    // Clean up temp session store file created during tests
+    try {
+      fs.unlinkSync(sessionStorePath);
+    } catch {
+      // Ignore if file doesn't exist
+    }
   });
 
   it("installs grammY throttler", () => {

@@ -18,6 +18,7 @@ import { sessionsHandlers } from "./server-methods/sessions.js";
 import { skillsHandlers } from "./server-methods/skills.js";
 import { systemHandlers } from "./server-methods/system.js";
 import { talkHandlers } from "./server-methods/talk.js";
+import { trackersHandlers } from "./server-methods/trackers.js";
 import { ttsHandlers } from "./server-methods/tts.js";
 import type { GatewayRequestHandlers, GatewayRequestOptions } from "./server-methods/types.js";
 import { updateHandlers } from "./server-methods/update.js";
@@ -72,6 +73,11 @@ const READ_METHODS = new Set([
   "node.list",
   "node.describe",
   "chat.history",
+  "trackers.stats",
+  "trackers.models",
+  "trackers.tools",
+  "trackers.compaction",
+  "trackers.memory",
 ]);
 const WRITE_METHODS = new Set([
   "send",
@@ -167,6 +173,7 @@ export const coreGatewayHandlers: GatewayRequestHandlers = {
   ...updateHandlers,
   ...nodeHandlers,
   ...sendHandlers,
+  ...trackersHandlers,
   ...usageHandlers,
   ...agentHandlers,
   ...agentsHandlers,

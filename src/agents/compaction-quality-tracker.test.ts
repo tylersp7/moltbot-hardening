@@ -454,3 +454,385 @@ describe("createCompactionEventFromResult", () => {
     expect(event.toolCallsCompacted).toBe(0);
   });
 });
+
+describe("Session Pattern Learning", () => {
+  let tracker: CompactionQualityTracker;
+
+  beforeEach(() => {
+    tracker = new CompactionQualityTracker();
+  });
+
+  describe("getSessionStats", () => {
+    it("should return null for unknown session", () => {
+      expect(tracker.getSessionStats("unknown")).toBeNull();
+    });
+
+    it("should return stats for a session with successful compactions", () => {
+      tracker.recordCompaction({
+        sessionId: "session-a",
+        tokensBefore: 10000,
+        tokensAfter: 3000,
+        messagesCompacted: 50,
+        toolCallsCompacted: 10,
+        provider: "anthropic",
+        model: "claude",
+        success: true,
+      });
+
+      tracker.recordCompaction({
+        sessionId: "session-a",
+        tokensBefore: 8000,
+        tokensAfter: 2000,
+        messagesCompacted: 40,
+        toolCallsCompacted: 8,
+        provider: "anthropic",
+        model: "claude",
+        success: true,
+      });
+
+      const stats = tracker.getSessionStats("session-a");
+      expect(stats).not.toBeNull();
+      expect(stats!.count).toBe(2);
+      expect(stats!.avgCompressionRatio).toBe(0.275); // (0.3 + 0.25) / 2
+      expect(stats!.bestCompressionRatio).toBe(0.25);
+      expect(stats!.totalTokensSaved).toBe(13000); // 7000 + 6000
+      expect(stats!.successRate).toBe(1.0);
+      expect(stats!.avgMessagesPerCompaction).toBe(45);
+    });
+
+    it("should handle session with only failures", () => {
+      tracker.recordCompaction({
+        sessionId: "session-fail",
+        tokensBefore: 10000,
+        tokensAfter: 10000,
+        messagesCompacted: 0,
+        toolCallsCompacted: 0,
+        provider: "anthropic",
+        model: "claude",
+        success: false,
+        errorMessage: "Failed",
+      });
+
+      const stats = tracker.getSessionStats("session-fail");
+      expect(stats).not.toBeNull();
+      expect(stats!.count).toBe(1);
+      expect(stats!.successRate).toBe(0);
+      expect(stats!.avgCompressionRatio).toBe(1.0);
+    });
+
+    it("should calculate improving trend", () => {
+      // First half: poor compression (0.6 ratio)
+      for (let i = 0; i < 3; i++) {
+        tracker.recordCompaction({
+          sessionId: "trend-session",
+          tokensBefore: 10000,
+          tokensAfter: 6000,
+          messagesCompacted: 20,
+          toolCallsCompacted: 5,
+          provider: "anthropic",
+          model: "claude",
+          success: true,
+        });
+      }
+      // Second half: good compression (0.3 ratio)
+      for (let i = 0; i < 3; i++) {
+        tracker.recordCompaction({
+          sessionId: "trend-session",
+          tokensBefore: 10000,
+          tokensAfter: 3000,
+          messagesCompacted: 20,
+          toolCallsCompacted: 5,
+          provider: "anthropic",
+          model: "claude",
+          success: true,
+        });
+      }
+
+      const stats = tracker.getSessionStats("trend-session");
+      expect(stats!.trend).toBe("improving");
+    });
+
+    it("should calculate degrading trend", () => {
+      // First half: good compression (0.3 ratio)
+      for (let i = 0; i < 3; i++) {
+        tracker.recordCompaction({
+          sessionId: "degrading-session",
+          tokensBefore: 10000,
+          tokensAfter: 3000,
+          messagesCompacted: 20,
+          toolCallsCompacted: 5,
+          provider: "anthropic",
+          model: "claude",
+          success: true,
+        });
+      }
+      // Second half: poor compression (0.6 ratio)
+      for (let i = 0; i < 3; i++) {
+        tracker.recordCompaction({
+          sessionId: "degrading-session",
+          tokensBefore: 10000,
+          tokensAfter: 6000,
+          messagesCompacted: 20,
+          toolCallsCompacted: 5,
+          provider: "anthropic",
+          model: "claude",
+          success: true,
+        });
+      }
+
+      const stats = tracker.getSessionStats("degrading-session");
+      expect(stats!.trend).toBe("degrading");
+    });
+  });
+
+  describe("getAllSessionPatterns", () => {
+    it("should return empty array when no sessions", () => {
+      expect(tracker.getAllSessionPatterns()).toEqual([]);
+    });
+
+    it("should filter by minimum events", () => {
+      tracker.recordCompaction({
+        sessionId: "single-event",
+        tokensBefore: 10000,
+        tokensAfter: 3000,
+        messagesCompacted: 50,
+        toolCallsCompacted: 10,
+        provider: "anthropic",
+        model: "claude",
+        success: true,
+      });
+
+      tracker.recordCompaction({
+        sessionId: "multi-event",
+        tokensBefore: 10000,
+        tokensAfter: 3000,
+        messagesCompacted: 50,
+        toolCallsCompacted: 10,
+        provider: "anthropic",
+        model: "claude",
+        success: true,
+      });
+      tracker.recordCompaction({
+        sessionId: "multi-event",
+        tokensBefore: 8000,
+        tokensAfter: 2000,
+        messagesCompacted: 40,
+        toolCallsCompacted: 8,
+        provider: "anthropic",
+        model: "claude",
+        success: true,
+      });
+
+      const patterns = tracker.getAllSessionPatterns(2);
+      expect(patterns).toHaveLength(1);
+      expect(patterns[0].sessionId).toBe("multi-event");
+    });
+
+    it("should sort by compression efficiency", () => {
+      // Session with good compression
+      for (let i = 0; i < 2; i++) {
+        tracker.recordCompaction({
+          sessionId: "good-session",
+          tokensBefore: 10000,
+          tokensAfter: 2000,
+          messagesCompacted: 50,
+          toolCallsCompacted: 10,
+          provider: "anthropic",
+          model: "claude",
+          success: true,
+        });
+      }
+
+      // Session with mediocre compression
+      for (let i = 0; i < 2; i++) {
+        tracker.recordCompaction({
+          sessionId: "mediocre-session",
+          tokensBefore: 10000,
+          tokensAfter: 5000,
+          messagesCompacted: 30,
+          toolCallsCompacted: 5,
+          provider: "anthropic",
+          model: "claude",
+          success: true,
+        });
+      }
+
+      const patterns = tracker.getAllSessionPatterns(2);
+      expect(patterns[0].sessionId).toBe("good-session"); // Lower ratio = better
+      expect(patterns[1].sessionId).toBe("mediocre-session");
+    });
+  });
+
+  describe("predictSessionCompression", () => {
+    it("should return default prediction with low confidence for new session", () => {
+      const prediction = tracker.predictSessionCompression("new-session");
+      expect(prediction.predictedRatio).toBe(0.3); // Default target
+      expect(prediction.confidence).toBe("low");
+      expect(prediction.basis).toBe("default");
+    });
+
+    it("should use global stats when session has insufficient data", () => {
+      // Add global compaction data
+      for (let i = 0; i < 5; i++) {
+        tracker.recordCompaction({
+          sessionId: `other-${i}`,
+          tokensBefore: 10000,
+          tokensAfter: 4000,
+          messagesCompacted: 50,
+          toolCallsCompacted: 10,
+          provider: "anthropic",
+          model: "claude",
+          success: true,
+        });
+      }
+
+      // New session with 1 event
+      tracker.recordCompaction({
+        sessionId: "new-session",
+        tokensBefore: 10000,
+        tokensAfter: 3000,
+        messagesCompacted: 50,
+        toolCallsCompacted: 10,
+        provider: "anthropic",
+        model: "claude",
+        success: true,
+      });
+
+      const prediction = tracker.predictSessionCompression("new-session");
+      expect(prediction.basis).toBe("global");
+    });
+
+    it("should use session history when available", () => {
+      // Add 5 successful compactions for this session
+      for (let i = 0; i < 5; i++) {
+        tracker.recordCompaction({
+          sessionId: "established-session",
+          tokensBefore: 10000,
+          tokensAfter: 2500,
+          messagesCompacted: 50,
+          toolCallsCompacted: 10,
+          provider: "anthropic",
+          model: "claude",
+          success: true,
+        });
+      }
+
+      const prediction = tracker.predictSessionCompression("established-session");
+      expect(prediction.basis).toBe("session");
+      expect(prediction.confidence).toBe("high");
+      expect(prediction.predictedRatio).toBeCloseTo(0.25, 1);
+    });
+
+    it("should adjust prediction for improving trend", () => {
+      // First half: mediocre compression
+      for (let i = 0; i < 3; i++) {
+        tracker.recordCompaction({
+          sessionId: "improving-session",
+          tokensBefore: 10000,
+          tokensAfter: 5000,
+          messagesCompacted: 20,
+          toolCallsCompacted: 5,
+          provider: "anthropic",
+          model: "claude",
+          success: true,
+        });
+      }
+      // Second half: better compression
+      for (let i = 0; i < 3; i++) {
+        tracker.recordCompaction({
+          sessionId: "improving-session",
+          tokensBefore: 10000,
+          tokensAfter: 3000,
+          messagesCompacted: 20,
+          toolCallsCompacted: 5,
+          provider: "anthropic",
+          model: "claude",
+          success: true,
+        });
+      }
+
+      const prediction = tracker.predictSessionCompression("improving-session");
+      // Avg is 0.4, improving trend should predict slightly better
+      expect(prediction.predictedRatio).toBeLessThan(0.4);
+    });
+  });
+
+  describe("getSessionRecommendations", () => {
+    it("should return default recommendation for new session", () => {
+      const rec = tracker.getSessionRecommendations("new-session");
+      expect(rec.shouldCompact).toBe(true);
+      expect(rec.reason).toContain("insufficient history");
+    });
+
+    it("should recommend against compaction for low success rate", () => {
+      // Add mostly failed compactions
+      for (let i = 0; i < 3; i++) {
+        tracker.recordCompaction({
+          sessionId: "failing-session",
+          tokensBefore: 10000,
+          tokensAfter: 10000,
+          messagesCompacted: 0,
+          toolCallsCompacted: 0,
+          provider: "anthropic",
+          model: "claude",
+          success: false,
+          errorMessage: "Failed",
+        });
+      }
+      tracker.recordCompaction({
+        sessionId: "failing-session",
+        tokensBefore: 10000,
+        tokensAfter: 3000,
+        messagesCompacted: 50,
+        toolCallsCompacted: 10,
+        provider: "anthropic",
+        model: "claude",
+        success: true,
+      });
+
+      const rec = tracker.getSessionRecommendations("failing-session");
+      expect(rec.shouldCompact).toBe(false);
+      expect(rec.reason).toContain("low success rate");
+    });
+
+    it("should suggest larger batches for small message counts", () => {
+      for (let i = 0; i < 3; i++) {
+        tracker.recordCompaction({
+          sessionId: "small-batches",
+          tokensBefore: 500,
+          tokensAfter: 200,
+          messagesCompacted: 2,
+          toolCallsCompacted: 1,
+          provider: "anthropic",
+          model: "claude",
+          success: true,
+        });
+      }
+
+      const rec = tracker.getSessionRecommendations("small-batches");
+      expect(rec.shouldCompact).toBe(true);
+      expect(rec.reason).toContain("larger batches");
+      expect(rec.suggestedMessageThreshold).toBeGreaterThanOrEqual(4);
+    });
+
+    it("should confirm good compression history", () => {
+      for (let i = 0; i < 3; i++) {
+        tracker.recordCompaction({
+          sessionId: "good-session",
+          tokensBefore: 10000,
+          tokensAfter: 2000,
+          messagesCompacted: 50,
+          toolCallsCompacted: 10,
+          provider: "anthropic",
+          model: "claude",
+          success: true,
+        });
+      }
+
+      const rec = tracker.getSessionRecommendations("good-session");
+      expect(rec.shouldCompact).toBe(true);
+      expect(rec.reason).toContain("good compression");
+      expect(rec.reason).toContain("80%"); // 80% reduction
+    });
+  });
+});

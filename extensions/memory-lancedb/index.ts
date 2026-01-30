@@ -98,6 +98,14 @@ class MemoryDB {
     return fullEntry;
   }
 
+  /**
+   * Search for similar vectors in the database.
+   *
+   * @param vector - Query embedding vector
+   * @param limit - Max results to return (default: 5). Keep under 1000 for performance;
+   *                LanceDB scans increase linearly with limit size.
+   * @param minScore - Minimum similarity score threshold (0-1, default: 0.5)
+   */
   async search(
     vector: number[],
     limit = 5,

@@ -463,4 +463,49 @@ describe("getApiKeyForModel", () => {
       }
     }
   });
+
+  it("caches resolved API keys with TTL", async () => {
+    const previousSynthetic = process.env.SYNTHETIC_API_KEY;
+
+    try {
+      process.env.SYNTHETIC_API_KEY = "cached-key";
+
+      vi.resetModules();
+      const { resolveApiKeyForProvider, clearAuthCacheForTest } = await import("./model-auth.js");
+
+      // Clear cache before test
+      clearAuthCacheForTest();
+
+      // First call should resolve and cache
+      const resolved1 = await resolveApiKeyForProvider({
+        provider: "synthetic",
+        store: { version: 1, profiles: {} },
+      });
+      expect(resolved1.apiKey).toBe("cached-key");
+
+      // Change the env var
+      process.env.SYNTHETIC_API_KEY = "new-key";
+
+      // Second call should return cached value
+      const resolved2 = await resolveApiKeyForProvider({
+        provider: "synthetic",
+        store: { version: 1, profiles: {} },
+      });
+      expect(resolved2.apiKey).toBe("cached-key");
+
+      // With skipCache, should get new value
+      const resolved3 = await resolveApiKeyForProvider({
+        provider: "synthetic",
+        store: { version: 1, profiles: {} },
+        skipCache: true,
+      });
+      expect(resolved3.apiKey).toBe("new-key");
+    } finally {
+      if (previousSynthetic === undefined) {
+        delete process.env.SYNTHETIC_API_KEY;
+      } else {
+        process.env.SYNTHETIC_API_KEY = previousSynthetic;
+      }
+    }
+  });
 });

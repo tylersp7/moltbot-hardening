@@ -36,14 +36,16 @@ export async function markAuthProfileUsed(params: {
     updater: (freshStore) => {
       if (!freshStore.profiles[profileId]) return false;
       freshStore.usageStats = freshStore.usageStats ?? {};
+      const existing = freshStore.usageStats[profileId] ?? {};
       freshStore.usageStats[profileId] = {
-        ...freshStore.usageStats[profileId],
+        ...existing,
         lastUsed: Date.now(),
         errorCount: 0,
         cooldownUntil: undefined,
         disabledUntil: undefined,
         disabledReason: undefined,
         failureCounts: undefined,
+        successCount: (existing.successCount ?? 0) + 1,
       };
       return true;
     },
@@ -55,14 +57,16 @@ export async function markAuthProfileUsed(params: {
   if (!store.profiles[profileId]) return;
 
   store.usageStats = store.usageStats ?? {};
+  const existing = store.usageStats[profileId] ?? {};
   store.usageStats[profileId] = {
-    ...store.usageStats[profileId],
+    ...existing,
     lastUsed: Date.now(),
     errorCount: 0,
     cooldownUntil: undefined,
     disabledUntil: undefined,
     disabledReason: undefined,
     failureCounts: undefined,
+    successCount: (existing.successCount ?? 0) + 1,
   };
   saveAuthProfileStore(store, agentDir);
 }

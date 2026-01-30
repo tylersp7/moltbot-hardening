@@ -1,10 +1,19 @@
 import type { GatewayPresenceUpdate } from "discord-api-types/v10";
 
+import { LruMap } from "../../utils/lru-map.js";
+
+/** Maximum presence entries per account to prevent unbounded memory growth. */
+const MAX_PRESENCES_PER_ACCOUNT = 10_000;
+
+/** Maximum number of accounts to track (outer map). */
+const MAX_ACCOUNTS = 100;
+
 /**
  * In-memory cache of Discord user presence data.
  * Populated by PRESENCE_UPDATE gateway events when the GuildPresences intent is enabled.
+ * Uses LRU eviction to limit memory usage (10k entries per account, 100 accounts max).
  */
-const presenceCache = new Map<string, Map<string, GatewayPresenceUpdate>>();
+const presenceCache = new LruMap<string, LruMap<string, GatewayPresenceUpdate>>(MAX_ACCOUNTS);
 
 function resolveAccountKey(accountId?: string): string {
   return accountId ?? "default";
@@ -19,7 +28,7 @@ export function setPresence(
   const accountKey = resolveAccountKey(accountId);
   let accountCache = presenceCache.get(accountKey);
   if (!accountCache) {
-    accountCache = new Map();
+    accountCache = new LruMap(MAX_PRESENCES_PER_ACCOUNT);
     presenceCache.set(accountKey, accountCache);
   }
   accountCache.set(userId, data);

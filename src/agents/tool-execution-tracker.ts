@@ -43,13 +43,29 @@ export type ToolTrackerConfig = {
   maxConsecutiveFailures?: number;
   /** Time window for stale data in ms (default: 24 hours) */
   staleWindowMs?: number;
+  /** Max number of unique tools to track (default: 200) */
+  maxTools?: number;
 };
 
 const DEFAULT_CONFIG: Required<ToolTrackerConfig> = {
   maxDurationSamples: 20,
   maxConsecutiveFailures: 5,
   staleWindowMs: 24 * 60 * 60 * 1000, // 24 hours
+  maxTools: 200,
 };
+
+/** Alert event types for threshold crossing */
+export type ToolAlertEvent = {
+  type: "failure_state_entered" | "failure_state_recovered";
+  toolName: string;
+  timestamp: number;
+  consecutiveFailures: number;
+  threshold: number;
+  commonError?: string;
+};
+
+/** Callback for tool alert events */
+export type ToolAlertCallback = (event: ToolAlertEvent) => void;
 
 function createEmptyMetrics(): ToolExecutionMetrics {
   return {
@@ -71,10 +87,33 @@ function createEmptyMetrics(): ToolExecutionMetrics {
 export class ToolExecutionTracker {
   private readonly metrics = new Map<string, ToolExecutionMetrics>();
   private readonly config: Required<ToolTrackerConfig>;
+  private readonly alertCallbacks = new Set<ToolAlertCallback>();
   private readonly pendingExecutions = new Map<string, { tool: string; startedAt: number }>();
 
   constructor(config?: ToolTrackerConfig) {
     this.config = { ...DEFAULT_CONFIG, ...config };
+  }
+
+  /**
+   * Register a callback for tool alert events.
+   * Returns a function to unregister the callback.
+   */
+  onAlert(callback: ToolAlertCallback): () => void {
+    this.alertCallbacks.add(callback);
+    return () => this.alertCallbacks.delete(callback);
+  }
+
+  /**
+   * Emit an alert event to all registered callbacks.
+   */
+  private emitAlert(event: ToolAlertEvent): void {
+    for (const callback of this.alertCallbacks) {
+      try {
+        callback(event);
+      } catch {
+        // Ignore callback errors
+      }
+    }
   }
 
   /**
@@ -97,6 +136,10 @@ export class ToolExecutionTracker {
     const metrics = this.getOrCreateMetrics(normalizedTool);
     const now = Date.now();
 
+    // Check if we're recovering from failure state
+    const wasInFailureState = metrics.consecutiveFailures >= this.config.maxConsecutiveFailures;
+    const prevConsecutiveFailures = metrics.consecutiveFailures;
+
     // Try to get duration from pending execution
     let duration = durationMs;
     if (toolCallId && !duration) {
@@ -115,6 +158,17 @@ export class ToolExecutionTracker {
     if (duration !== undefined) {
       this.updateDuration(metrics, duration);
     }
+
+    // Emit recovery alert if we were in failure state
+    if (wasInFailureState) {
+      this.emitAlert({
+        type: "failure_state_recovered",
+        toolName: normalizedTool,
+        timestamp: now,
+        consecutiveFailures: prevConsecutiveFailures,
+        threshold: this.config.maxConsecutiveFailures,
+      });
+    }
   }
 
   /**
@@ -124,6 +178,9 @@ export class ToolExecutionTracker {
     const normalizedTool = this.normalizeName(toolName);
     const metrics = this.getOrCreateMetrics(normalizedTool);
     const now = Date.now();
+
+    // Check if we're about to enter failure state
+    const wasInFailureState = metrics.consecutiveFailures >= this.config.maxConsecutiveFailures;
 
     // Clean up pending execution if present
     if (toolCallId) {
@@ -141,6 +198,19 @@ export class ToolExecutionTracker {
       normalizedErrorType,
       (metrics.errorTypes.get(normalizedErrorType) ?? 0) + 1,
     );
+
+    // Emit failure state alert if we just crossed the threshold
+    const isNowInFailureState = metrics.consecutiveFailures >= this.config.maxConsecutiveFailures;
+    if (!wasInFailureState && isNowInFailureState) {
+      this.emitAlert({
+        type: "failure_state_entered",
+        toolName: normalizedTool,
+        timestamp: now,
+        consecutiveFailures: metrics.consecutiveFailures,
+        threshold: this.config.maxConsecutiveFailures,
+        commonError: this.getMostCommonError(normalizedTool) ?? undefined,
+      });
+    }
   }
 
   /**
@@ -181,6 +251,80 @@ export class ToolExecutionTracker {
       }
     }
     return mostCommon;
+  }
+
+  /**
+   * Check if a tool should be avoided based on its error patterns.
+   * Returns null if OK to use, or a reason string if should avoid.
+   */
+  shouldAvoidTool(toolName: string): { avoid: boolean; reason?: string } {
+    const normalizedTool = this.normalizeName(toolName);
+    const metrics = this.metrics.get(normalizedTool);
+    if (!metrics) return { avoid: false };
+
+    // Check consecutive failures first
+    if (metrics.consecutiveFailures >= this.config.maxConsecutiveFailures) {
+      const commonError = this.getMostCommonError(normalizedTool);
+      return {
+        avoid: true,
+        reason: `consecutive failures (${metrics.consecutiveFailures}x)${commonError ? `: ${commonError}` : ""}`,
+      };
+    }
+
+    // Check for high-rate specific error types that indicate persistent issues
+    const totalErrors = metrics.failureCount;
+    if (totalErrors < 3) return { avoid: false }; // Need enough data
+
+    const errorThresholds: Record<string, { minRate: number; minCount: number }> = {
+      permission_denied: { minRate: 0.8, minCount: 2 },
+      not_found: { minRate: 0.9, minCount: 3 },
+      validation_error: { minRate: 0.7, minCount: 3 },
+    };
+
+    for (const [errorType, threshold] of Object.entries(errorThresholds)) {
+      const count = metrics.errorTypes.get(errorType) ?? 0;
+      if (count < threshold.minCount) continue;
+      const errorRate = count / metrics.totalExecutions;
+      if (errorRate >= threshold.minRate) {
+        return {
+          avoid: true,
+          reason: `${errorType} (${Math.round(errorRate * 100)}% of ${metrics.totalExecutions} calls)`,
+        };
+      }
+    }
+
+    return { avoid: false };
+  }
+
+  /**
+   * Get error pattern summary for a tool.
+   * Useful for diagnostics and logging.
+   */
+  getErrorPatternSummary(toolName: string): {
+    dominant?: string;
+    patterns: Array<{ type: string; count: number; rate: number }>;
+  } | null {
+    const normalizedTool = this.normalizeName(toolName);
+    const metrics = this.metrics.get(normalizedTool);
+    if (!metrics || metrics.errorTypes.size === 0) return null;
+
+    const patterns: Array<{ type: string; count: number; rate: number }> = [];
+    const total = metrics.totalExecutions || 1;
+
+    for (const [type, count] of metrics.errorTypes) {
+      patterns.push({
+        type,
+        count,
+        rate: count / total,
+      });
+    }
+
+    patterns.sort((a, b) => b.count - a.count);
+
+    return {
+      dominant: patterns[0]?.type,
+      patterns,
+    };
   }
 
   /**
@@ -366,10 +510,24 @@ export class ToolExecutionTracker {
   private getOrCreateMetrics(toolName: string): ToolExecutionMetrics {
     let metrics = this.metrics.get(toolName);
     if (!metrics) {
+      // Enforce max tools limit by evicting least recently used entries
+      if (this.metrics.size >= this.config.maxTools) {
+        this.evictOldestTools(Math.max(1, Math.floor(this.config.maxTools * 0.1)));
+      }
       metrics = createEmptyMetrics();
       this.metrics.set(toolName, metrics);
     }
     return metrics;
+  }
+
+  /** Evict the N tools with the oldest lastExecutionAt timestamps */
+  private evictOldestTools(count: number): void {
+    const entries = [...this.metrics.entries()].sort(
+      (a, b) => a[1].lastExecutionAt - b[1].lastExecutionAt,
+    );
+    for (let i = 0; i < count && i < entries.length; i++) {
+      this.metrics.delete(entries[i][0]);
+    }
   }
 
   private updateDuration(metrics: ToolExecutionMetrics, durationMs: number): void {

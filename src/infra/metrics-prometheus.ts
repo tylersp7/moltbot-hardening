@@ -4,6 +4,12 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+
+import { getCompactionQualityTracker } from "../agents/compaction-quality-tracker.js";
+import { getMemorySearchTracker } from "../agents/memory-search-tracker.js";
+import { getModelPerformanceTracker } from "../agents/model-performance-tracker.js";
+import { getToolExecutionTracker } from "../agents/tool-execution-tracker.js";
+import { getCacheStats as getStickerCacheStats } from "../telegram/sticker-cache.js";
 import { onDiagnosticEvent, type DiagnosticEventPayload } from "./diagnostic-events.js";
 
 // Simple counter type
@@ -27,6 +33,12 @@ type HistogramData = {
 const counters = new Map<string, Counter[]>();
 const histograms = new Map<string, HistogramData[]>();
 
+/**
+ * Maximum unique label combinations per metric.
+ * Prevents cardinality explosion from high-cardinality labels.
+ */
+const MAX_CARDINALITY_PER_METRIC = 1000;
+
 // Gateway start time for uptime metric
 let gatewayStartTime = 0;
 
@@ -35,6 +47,11 @@ function getOrCreateCounter(name: string, labels: Record<string, string>): Count
   const labelKey = JSON.stringify(labels);
   let counter = existing.find((c) => JSON.stringify(c.labels) === labelKey);
   if (!counter) {
+    // Enforce cardinality limit
+    if (existing.length >= MAX_CARDINALITY_PER_METRIC) {
+      // Return a dummy counter that won't be persisted
+      return { labels, value: 0 };
+    }
     counter = { labels, value: 0 };
     existing.push(counter);
     counters.set(name, existing);
@@ -51,6 +68,16 @@ function getOrCreateHistogram(
   const labelKey = JSON.stringify(labels);
   let histogram = existing.find((h) => JSON.stringify(h.labels) === labelKey);
   if (!histogram) {
+    // Enforce cardinality limit
+    if (existing.length >= MAX_CARDINALITY_PER_METRIC) {
+      // Return a dummy histogram that won't be persisted
+      return {
+        labels,
+        buckets: new Map(buckets.map((b) => [b, 0])),
+        sum: 0,
+        count: 0,
+      };
+    }
     histogram = {
       labels,
       buckets: new Map(buckets.map((b) => [b, 0])),
@@ -255,6 +282,175 @@ function formatLabels(labels: Record<string, string>): string {
   return pairs ? `{${pairs}}` : "";
 }
 
+function formatCacheSizeMetrics(): string[] {
+  const lines: string[] = [];
+
+  // Sticker cache
+  try {
+    const stickerStats = getStickerCacheStats();
+    lines.push("# HELP moltbot_cache_size_entries Number of entries in cache");
+    lines.push("# TYPE moltbot_cache_size_entries gauge");
+    lines.push(`moltbot_cache_size_entries{cache="sticker"} ${stickerStats.count}`);
+    if (stickerStats.expiredCount !== undefined) {
+      lines.push("# HELP moltbot_cache_expired_entries Number of expired entries pending cleanup");
+      lines.push("# TYPE moltbot_cache_expired_entries gauge");
+      lines.push(`moltbot_cache_expired_entries{cache="sticker"} ${stickerStats.expiredCount}`);
+    }
+    lines.push("");
+  } catch {
+    // Ignore cache read errors during metrics collection
+  }
+
+  return lines;
+}
+
+function formatTrackerMetrics(): string[] {
+  const lines: string[] = [];
+
+  // Model Performance Tracker
+  const modelTracker = getModelPerformanceTracker();
+  const modelExport = modelTracker.export();
+  const modelIds = Object.keys(modelExport);
+
+  if (modelIds.length > 0) {
+    lines.push("# HELP moltbot_ml_model_requests_total Total model requests");
+    lines.push("# TYPE moltbot_ml_model_requests_total counter");
+    lines.push("# HELP moltbot_ml_model_success_rate Model success rate");
+    lines.push("# TYPE moltbot_ml_model_success_rate gauge");
+    lines.push("# HELP moltbot_ml_model_reliability Model reliability score");
+    lines.push("# TYPE moltbot_ml_model_reliability gauge");
+    lines.push("# HELP moltbot_ml_model_latency_p50_ms Model latency P50 in ms");
+    lines.push("# TYPE moltbot_ml_model_latency_p50_ms gauge");
+    lines.push("# HELP moltbot_ml_model_latency_p95_ms Model latency P95 in ms");
+    lines.push("# TYPE moltbot_ml_model_latency_p95_ms gauge");
+    lines.push("# HELP moltbot_ml_model_latency_p99_ms Model latency P99 in ms");
+    lines.push("# TYPE moltbot_ml_model_latency_p99_ms gauge");
+    lines.push("# HELP moltbot_ml_model_input_tokens_total Total input tokens per model");
+    lines.push("# TYPE moltbot_ml_model_input_tokens_total counter");
+    lines.push("# HELP moltbot_ml_model_output_tokens_total Total output tokens per model");
+    lines.push("# TYPE moltbot_ml_model_output_tokens_total counter");
+    lines.push("# HELP moltbot_ml_model_cache_read_tokens_total Total cache read tokens per model");
+    lines.push("# TYPE moltbot_ml_model_cache_read_tokens_total counter");
+    lines.push(
+      "# HELP moltbot_ml_model_cache_write_tokens_total Total cache write tokens per model",
+    );
+    lines.push("# TYPE moltbot_ml_model_cache_write_tokens_total counter");
+
+    for (const modelId of modelIds) {
+      const summary = modelTracker.getModelSummary(modelId);
+      if (!summary) continue;
+      const safeModelId = modelId.replace(/"/g, '\\"');
+      lines.push(
+        `moltbot_ml_model_requests_total{model="${safeModelId}"} ${summary.totalRequests}`,
+      );
+      lines.push(
+        `moltbot_ml_model_success_rate{model="${safeModelId}"} ${summary.overallSuccessRate}`,
+      );
+      lines.push(
+        `moltbot_ml_model_reliability{model="${safeModelId}"} ${summary.reliabilityScore}`,
+      );
+      const percentiles = modelTracker.getLatencyPercentiles(modelId);
+      if (percentiles) {
+        lines.push(`moltbot_ml_model_latency_p50_ms{model="${safeModelId}"} ${percentiles.p50}`);
+        lines.push(`moltbot_ml_model_latency_p95_ms{model="${safeModelId}"} ${percentiles.p95}`);
+        lines.push(`moltbot_ml_model_latency_p99_ms{model="${safeModelId}"} ${percentiles.p99}`);
+      }
+      // Token usage metrics
+      lines.push(
+        `moltbot_ml_model_input_tokens_total{model="${safeModelId}"} ${summary.tokenUsage.totalInputTokens}`,
+      );
+      lines.push(
+        `moltbot_ml_model_output_tokens_total{model="${safeModelId}"} ${summary.tokenUsage.totalOutputTokens}`,
+      );
+      lines.push(
+        `moltbot_ml_model_cache_read_tokens_total{model="${safeModelId}"} ${summary.tokenUsage.totalCacheReadTokens}`,
+      );
+      lines.push(
+        `moltbot_ml_model_cache_write_tokens_total{model="${safeModelId}"} ${summary.tokenUsage.totalCacheWriteTokens}`,
+      );
+    }
+    lines.push("");
+  }
+
+  // Tool Execution Tracker
+  const toolTracker = getToolExecutionTracker();
+  const toolExport = toolTracker.export();
+  const toolNames = Object.keys(toolExport);
+
+  if (toolNames.length > 0) {
+    lines.push("# HELP moltbot_ml_tool_executions_total Total tool executions");
+    lines.push("# TYPE moltbot_ml_tool_executions_total counter");
+    lines.push("# HELP moltbot_ml_tool_success_rate Tool success rate");
+    lines.push("# TYPE moltbot_ml_tool_success_rate gauge");
+    lines.push("# HELP moltbot_ml_tool_reliability Tool reliability score");
+    lines.push("# TYPE moltbot_ml_tool_reliability gauge");
+
+    for (const toolName of toolNames) {
+      const metrics = toolExport[toolName];
+      const successRate =
+        metrics.totalExecutions > 0 ? metrics.successCount / metrics.totalExecutions : 1.0;
+      const reliability = toolTracker.getReliabilityScore(toolName);
+      const safeToolName = toolName.replace(/"/g, '\\"');
+      lines.push(
+        `moltbot_ml_tool_executions_total{tool="${safeToolName}"} ${metrics.totalExecutions}`,
+      );
+      lines.push(`moltbot_ml_tool_success_rate{tool="${safeToolName}"} ${successRate}`);
+      lines.push(`moltbot_ml_tool_reliability{tool="${safeToolName}"} ${reliability}`);
+    }
+    lines.push("");
+  }
+
+  // Compaction Quality Tracker
+  const compactionTracker = getCompactionQualityTracker();
+  const compactionStats = compactionTracker.getStats();
+  const compactionQuality = compactionTracker.getQualityScore();
+
+  if (compactionStats.totalCompactions > 0) {
+    lines.push("# HELP moltbot_ml_compactions_total Total compaction events");
+    lines.push("# TYPE moltbot_ml_compactions_total counter");
+    lines.push(`moltbot_ml_compactions_total ${compactionStats.totalCompactions}`);
+
+    lines.push("# HELP moltbot_ml_compaction_success_rate Compaction success rate");
+    lines.push("# TYPE moltbot_ml_compaction_success_rate gauge");
+    lines.push(`moltbot_ml_compaction_success_rate ${compactionStats.successRate}`);
+
+    lines.push("# HELP moltbot_ml_compaction_avg_ratio Average compaction ratio");
+    lines.push("# TYPE moltbot_ml_compaction_avg_ratio gauge");
+    lines.push(`moltbot_ml_compaction_avg_ratio ${compactionStats.avgCompressionRatio}`);
+
+    lines.push("# HELP moltbot_ml_compaction_quality Compaction quality score 0-100");
+    lines.push("# TYPE moltbot_ml_compaction_quality gauge");
+    lines.push(`moltbot_ml_compaction_quality ${compactionQuality.overall}`);
+    lines.push("");
+  }
+
+  // Memory Search Tracker
+  const memoryTracker = getMemorySearchTracker();
+  const memoryStats = memoryTracker.getStats();
+  const memoryQuality = memoryTracker.getQualityScore();
+
+  if (memoryStats.totalSearches > 0) {
+    lines.push("# HELP moltbot_ml_memory_searches_total Total memory searches");
+    lines.push("# TYPE moltbot_ml_memory_searches_total counter");
+    lines.push(`moltbot_ml_memory_searches_total ${memoryStats.totalSearches}`);
+
+    lines.push("# HELP moltbot_ml_memory_search_usage_rate Memory search usage rate");
+    lines.push("# TYPE moltbot_ml_memory_search_usage_rate gauge");
+    lines.push(`moltbot_ml_memory_search_usage_rate ${memoryStats.usageRate}`);
+
+    lines.push("# HELP moltbot_ml_memory_search_avg_score Average top score");
+    lines.push("# TYPE moltbot_ml_memory_search_avg_score gauge");
+    lines.push(`moltbot_ml_memory_search_avg_score ${memoryStats.avgTopScore}`);
+
+    lines.push("# HELP moltbot_ml_memory_search_quality Memory search quality score 0-100");
+    lines.push("# TYPE moltbot_ml_memory_search_quality gauge");
+    lines.push(`moltbot_ml_memory_search_quality ${memoryQuality.overall}`);
+    lines.push("");
+  }
+
+  return lines;
+}
+
 function formatPrometheusMetrics(): string {
   const lines: string[] = [];
 
@@ -265,6 +461,12 @@ function formatPrometheusMetrics(): string {
     lines.push(`moltbot_uptime_seconds ${Math.floor((Date.now() - gatewayStartTime) / 1000)}`);
     lines.push("");
   }
+
+  // Cache size metrics
+  lines.push(...formatCacheSizeMetrics());
+
+  // ML Tracker metrics (collected at query time)
+  lines.push(...formatTrackerMetrics());
 
   // Counters
   for (const [name, values] of counters) {

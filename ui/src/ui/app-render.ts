@@ -51,6 +51,7 @@ import {
   rotateDeviceToken,
 } from "./controllers/devices";
 import { renderSkills } from "./views/skills";
+import { renderTrackers } from "./views/trackers";
 import { renderChatControls, renderTab, renderThemeToggle } from "./app-render.helpers";
 import { loadChannels } from "./controllers/channels";
 import { loadPresence } from "./controllers/presence";
@@ -82,6 +83,7 @@ import {
 import { loadCronRuns, toggleCronJob, runCronJob, removeCronJob, addCronJob } from "./controllers/cron";
 import { loadDebug, callDebugMethod } from "./controllers/debug";
 import { loadLogs } from "./controllers/logs";
+import { loadTrackers, loadTrackerSection } from "./controllers/trackers";
 
 const AVATAR_DATA_RE = /^data:/i;
 const AVATAR_HTTP_RE = /^https?:\/\//i;
@@ -575,6 +577,24 @@ export function renderApp(state: AppViewState) {
               onRefresh: () => loadLogs(state, { reset: true }),
               onExport: (lines, label) => state.exportLogs(lines, label),
               onScroll: (event) => state.handleLogsScroll(event),
+            })
+          : nothing}
+
+        ${state.tab === "trackers"
+          ? renderTrackers({
+              loading: state.trackersLoading,
+              error: state.trackersError,
+              stats: state.trackersStats,
+              models: state.trackersModels,
+              tools: state.trackersTools,
+              compactionEvents: state.trackersCompactionEvents,
+              memoryEvents: state.trackersMemoryEvents,
+              activeSection: state.trackersActiveSection,
+              onSectionChange: (section) => {
+                state.trackersActiveSection = section;
+                void loadTrackerSection(state, section);
+              },
+              onRefresh: () => loadTrackers(state),
             })
           : nothing}
       </main>

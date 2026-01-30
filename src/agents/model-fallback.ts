@@ -1,4 +1,9 @@
 import type { MoltbotConfig } from "../config/config.js";
+import {
+  ensureAuthProfileStore,
+  isProfileInCooldown,
+  resolveAuthProfileOrder,
+} from "./auth-profiles.js";
 import { DEFAULT_MODEL, DEFAULT_PROVIDER } from "./defaults.js";
 import {
   coerceToFailoverError,
@@ -6,6 +11,7 @@ import {
   isFailoverError,
   isTimeoutError,
 } from "./failover-error.js";
+import { getModelPerformanceTracker } from "./model-performance-tracker.js";
 import {
   buildModelAliasIndex,
   modelKey,
@@ -14,11 +20,6 @@ import {
   resolveModelRefFromString,
 } from "./model-selection.js";
 import type { FailoverReason } from "./pi-embedded-helpers.js";
-import {
-  ensureAuthProfileStore,
-  isProfileInCooldown,
-  resolveAuthProfileOrder,
-} from "./auth-profiles.js";
 
 type ModelCandidate = {
   provider: string;
@@ -217,6 +218,22 @@ export async function runWithModelFallback<T>(params: {
     model: params.model,
     fallbacksOverride: params.fallbacksOverride,
   });
+
+  // Reorder candidates by reliability from ML tracker (healthy models first, then by score)
+  if (candidates.length > 1) {
+    const tracker = getModelPerformanceTracker();
+    const modelIds = candidates.map((c) => modelKey(c.provider, c.model));
+    const rankedIds = tracker.getFallbackOrder(modelIds);
+
+    // Build a lookup for O(1) reordering
+    const candidateByKey = new Map(candidates.map((c) => [modelKey(c.provider, c.model), c]));
+    candidates.length = 0;
+    for (const id of rankedIds) {
+      const c = candidateByKey.get(id);
+      if (c) candidates.push(c);
+    }
+  }
+
   const authStore = params.cfg
     ? ensureAuthProfileStore(params.agentDir, { allowKeychainPrompt: false })
     : null;
@@ -324,6 +341,21 @@ export async function runWithImageModelFallback<T>(params: {
     throw new Error(
       "No image model configured. Set agents.defaults.imageModel.primary or agents.defaults.imageModel.fallbacks.",
     );
+  }
+
+  // Reorder candidates by reliability from ML tracker (healthy models first, then by score)
+  if (candidates.length > 1) {
+    const tracker = getModelPerformanceTracker();
+    const modelIds = candidates.map((c) => modelKey(c.provider, c.model));
+    const rankedIds = tracker.getFallbackOrder(modelIds);
+
+    // Build a lookup for O(1) reordering
+    const candidateByKey = new Map(candidates.map((c) => [modelKey(c.provider, c.model), c]));
+    candidates.length = 0;
+    for (const id of rankedIds) {
+      const c = candidateByKey.get(id);
+      if (c) candidates.push(c);
+    }
   }
 
   const attempts: FallbackAttempt[] = [];

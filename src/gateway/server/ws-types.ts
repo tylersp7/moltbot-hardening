@@ -7,4 +7,6 @@ export type GatewayWsClient = {
   connect: ConnectParams;
   connId: string;
   presenceKey?: string;
+  /** Timestamp of last pong received (for idle timeout detection) */
+  lastPongAt?: number;
 };

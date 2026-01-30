@@ -4,6 +4,28 @@ import { resolveLsofCommand } from "./ports-lsof.js";
 import { buildPortHints } from "./ports-format.js";
 import type { PortListener, PortUsage, PortUsageStatus } from "./ports-types.js";
 
+/** Max concurrent subprocess calls for enriching listener info */
+const SUBPROCESS_CONCURRENCY = 4;
+
+/** Run async tasks with limited concurrency to avoid subprocess overload */
+async function mapWithLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results: R[] = Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const idx = next++;
+      results[idx] = await fn(items[idx]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 type CommandResult = {
   stdout: string;
   stderr: string;
@@ -76,17 +98,16 @@ async function readUnixListeners(
   const res = await runCommandSafe([lsof, "-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-FpFcn"]);
   if (res.code === 0) {
     const listeners = parseLsofFieldOutput(res.stdout);
-    await Promise.all(
-      listeners.map(async (listener) => {
-        if (!listener.pid) return;
-        const [commandLine, user] = await Promise.all([
-          resolveUnixCommandLine(listener.pid),
-          resolveUnixUser(listener.pid),
-        ]);
-        if (commandLine) listener.commandLine = commandLine;
-        if (user) listener.user = user;
-      }),
-    );
+    // Limit concurrent subprocess calls to avoid resource exhaustion
+    await mapWithLimit(listeners, SUBPROCESS_CONCURRENCY, async (listener) => {
+      if (!listener.pid) return;
+      const [commandLine, user] = await Promise.all([
+        resolveUnixCommandLine(listener.pid),
+        resolveUnixUser(listener.pid),
+      ]);
+      if (commandLine) listener.commandLine = commandLine;
+      if (user) listener.user = user;
+    });
     return { listeners, detail: res.stdout.trim() || undefined, errors };
   }
   const stderr = res.stderr.trim();
@@ -164,17 +185,16 @@ async function readWindowsListeners(
     return { listeners: [], errors };
   }
   const listeners = parseNetstatListeners(res.stdout, port);
-  await Promise.all(
-    listeners.map(async (listener) => {
-      if (!listener.pid) return;
-      const [imageName, commandLine] = await Promise.all([
-        resolveWindowsImageName(listener.pid),
-        resolveWindowsCommandLine(listener.pid),
-      ]);
-      if (imageName) listener.command = imageName;
-      if (commandLine) listener.commandLine = commandLine;
-    }),
-  );
+  // Limit concurrent subprocess calls to avoid resource exhaustion
+  await mapWithLimit(listeners, SUBPROCESS_CONCURRENCY, async (listener) => {
+    if (!listener.pid) return;
+    const [imageName, commandLine] = await Promise.all([
+      resolveWindowsImageName(listener.pid),
+      resolveWindowsCommandLine(listener.pid),
+    ]);
+    if (imageName) listener.command = imageName;
+    if (commandLine) listener.commandLine = commandLine;
+  });
   return { listeners, detail: res.stdout.trim() || undefined, errors };
 }
 

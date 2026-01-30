@@ -6,7 +6,7 @@ export const TAB_GROUPS = [
     label: "Control",
     tabs: ["overview", "channels", "instances", "sessions", "cron"],
   },
-  { label: "Agent", tabs: ["skills", "nodes"] },
+  { label: "Agent", tabs: ["skills", "nodes", "trackers"] },
   { label: "Settings", tabs: ["config", "debug", "logs"] },
 ] as const;
 
@@ -18,6 +18,7 @@ export type Tab =
   | "cron"
   | "skills"
   | "nodes"
+  | "trackers"
   | "chat"
   | "config"
   | "debug"
@@ -31,6 +32,7 @@ const TAB_PATHS: Record<Tab, string> = {
   cron: "/cron",
   skills: "/skills",
   nodes: "/nodes",
+  trackers: "/trackers",
   chat: "/chat",
   config: "/config",
   debug: "/debug",
@@ -118,6 +120,8 @@ export function iconForTab(tab: Tab): IconName {
       return "zap";
     case "nodes":
       return "monitor";
+    case "trackers":
+      return "activity";
     case "config":
       return "settings";
     case "debug":
@@ -145,6 +149,8 @@ export function titleForTab(tab: Tab) {
       return "Skills";
     case "nodes":
       return "Nodes";
+    case "trackers":
+      return "Trackers";
     case "chat":
       return "Chat";
     case "config":
@@ -174,6 +180,8 @@ export function subtitleForTab(tab: Tab) {
       return "Manage skill availability and API key injection.";
     case "nodes":
       return "Paired devices, capabilities, and command exposure.";
+    case "trackers":
+      return "ML feedback metrics: model performance, tool execution, compaction, and memory search.";
     case "chat":
       return "Direct gateway chat session for quick interventions.";
     case "config":

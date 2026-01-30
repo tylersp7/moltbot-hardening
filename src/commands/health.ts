@@ -1,4 +1,7 @@
 import { resolveDefaultAgentId } from "../agents/agent-scope.js";
+import { getCacheTraceStats } from "../agents/cache-trace.js";
+import { getModelPerformanceTracker } from "../agents/model-performance-tracker.js";
+import { getToolExecutionTracker } from "../agents/tool-execution-tracker.js";
 import { resolveChannelDefaultAccountId } from "../channels/plugins/helpers.js";
 import { getChannelPlugin, listChannelPlugins } from "../channels/plugins/index.js";
 import type { ChannelAccountSnapshot } from "../channels/plugins/types.js";
@@ -43,6 +46,14 @@ export type AgentHealthSummary = {
   sessions: HealthSummary["sessions"];
 };
 
+/** Subsystem health issue for diagnostics */
+export type SubsystemHealthIssue = {
+  subsystem: "models" | "tools" | "channels" | "trackers";
+  severity: "warning" | "error";
+  message: string;
+  details?: Record<string, unknown>;
+};
+
 export type HealthSummary = {
   /**
    * Convenience top-level flag for UIs (e.g. WebChat) that only need a binary
@@ -68,6 +79,12 @@ export type HealthSummary = {
       age: number | null;
     }>;
   };
+  /** Subsystem issues detected (empty array = fully healthy) */
+  subsystemIssues?: SubsystemHealthIssue[];
+  /** True if any subsystem has errors (not just warnings) */
+  hasErrors?: boolean;
+  /** Cache performance stats */
+  cacheStats?: { hits: number; misses: number; hitRate: number };
 };
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -481,6 +498,77 @@ export async function getHealthSnapshot(params?: {
     }
   }
 
+  // Check subsystem health
+  const subsystemIssues: SubsystemHealthIssue[] = [];
+
+  // Check for model failures
+  const modelTracker = getModelPerformanceTracker();
+  const modelStats = modelTracker.getStats();
+  if (modelStats.modelsInFailureState.length > 0) {
+    subsystemIssues.push({
+      subsystem: "models",
+      severity: "error",
+      message: `${modelStats.modelsInFailureState.length} model(s) in failure state`,
+      details: { models: modelStats.modelsInFailureState },
+    });
+  }
+
+  // Check for tool failures
+  const toolTracker = getToolExecutionTracker();
+  const toolStats = toolTracker.getStats?.();
+  if (toolStats) {
+    if (toolStats.toolsInFailureState && toolStats.toolsInFailureState.length > 0) {
+      subsystemIssues.push({
+        subsystem: "tools",
+        severity: "error",
+        message: `${toolStats.toolsInFailureState.length} tool(s) in failure state`,
+        details: { tools: toolStats.toolsInFailureState },
+      });
+    }
+    // Warn about unreliable tools (high failure rate but not in failure state)
+    const unreliableTools = toolStats.topUnreliableTools?.filter(
+      (t) => t.failureRate > 0.5 && t.executions >= 3,
+    );
+    if (unreliableTools && unreliableTools.length > 0) {
+      subsystemIssues.push({
+        subsystem: "tools",
+        severity: "warning",
+        message: `${unreliableTools.length} tool(s) have high failure rates`,
+        details: {
+          tools: unreliableTools.map((t) => ({
+            tool: t.tool,
+            failureRate: Math.round(t.failureRate * 100),
+          })),
+        },
+      });
+    }
+  }
+
+  // Check for channel probe failures
+  const failedChannels: string[] = [];
+  for (const [channelId, channelSummary] of Object.entries(channels)) {
+    const accounts = channelSummary.accounts ?? {};
+    for (const [accountId, accountSummary] of Object.entries(accounts)) {
+      if (isProbeFailure(accountSummary)) {
+        failedChannels.push(`${channelId}:${accountId}`);
+      }
+    }
+  }
+  if (failedChannels.length > 0) {
+    subsystemIssues.push({
+      subsystem: "channels",
+      severity: "warning",
+      message: `${failedChannels.length} channel account(s) failed probe`,
+      details: { channels: failedChannels },
+    });
+  }
+
+  const hasErrors = subsystemIssues.some((issue) => issue.severity === "error");
+
+  // Get cache performance stats
+  const cacheStats = getCacheTraceStats();
+  const hasCacheActivity = cacheStats.hits > 0 || cacheStats.misses > 0;
+
   const summary: HealthSummary = {
     ok: true,
     ts: Date.now(),
@@ -496,6 +584,9 @@ export async function getHealthSnapshot(params?: {
       count: sessions.count,
       recent: sessions.recent,
     },
+    subsystemIssues: subsystemIssues.length > 0 ? subsystemIssues : undefined,
+    hasErrors: hasErrors || undefined,
+    cacheStats: hasCacheActivity ? cacheStats : undefined,
   };
 
   return summary;

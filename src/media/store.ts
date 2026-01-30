@@ -60,20 +60,38 @@ export async function ensureMediaDir() {
   return mediaDir;
 }
 
-export async function cleanOldMedia(ttlMs = DEFAULT_TTL_MS) {
+export type MediaCleanupStats = {
+  filesDeleted: number;
+  bytesFreed: number;
+};
+
+export async function cleanOldMedia(ttlMs = DEFAULT_TTL_MS): Promise<MediaCleanupStats> {
   const mediaDir = await ensureMediaDir();
   const entries = await fs.readdir(mediaDir).catch(() => []);
   const now = Date.now();
+  let filesDeleted = 0;
+  let bytesFreed = 0;
+
   await Promise.all(
     entries.map(async (file) => {
       const full = path.join(mediaDir, file);
       const stat = await fs.stat(full).catch(() => null);
       if (!stat) return;
       if (now - stat.mtimeMs > ttlMs) {
-        await fs.rm(full).catch(() => {});
+        const size = stat.size;
+        const removed = await fs
+          .rm(full)
+          .then(() => true)
+          .catch(() => false);
+        if (removed) {
+          filesDeleted++;
+          bytesFreed += size;
+        }
       }
     }),
   );
+
+  return { filesDeleted, bytesFreed };
 }
 
 function looksLikeUrl(src: string) {

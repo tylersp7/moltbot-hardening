@@ -616,9 +616,9 @@ export function registerMemoryCli(program: Command) {
             defaultRuntime.error(`Memory manager close failed: ${formatErrorMessage(err)}`),
           close: (manager) => manager.close(),
           run: async (manager) => {
-            let results: Awaited<ReturnType<typeof manager.search>>;
+            let response: Awaited<ReturnType<typeof manager.search>>;
             try {
-              results = await manager.search(query, {
+              response = await manager.search(query, {
                 maxResults: opts.maxResults,
                 minScore: opts.minScore,
               });
@@ -628,8 +628,9 @@ export function registerMemoryCli(program: Command) {
               process.exitCode = 1;
               return;
             }
+            const { results, searchId } = response;
             if (opts.json) {
-              defaultRuntime.log(JSON.stringify({ results }, null, 2));
+              defaultRuntime.log(JSON.stringify({ results, searchId }, null, 2));
               return;
             }
             if (results.length === 0) {

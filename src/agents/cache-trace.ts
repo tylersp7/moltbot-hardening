@@ -8,6 +8,7 @@ import type { Api, Model } from "@mariozechner/pi-ai";
 import type { MoltbotConfig } from "../config/config.js";
 import { resolveStateDir } from "../config/paths.js";
 import { parseBooleanValue } from "../utils/boolean.js";
+import { LruMap } from "../utils/lru-map.js";
 import { resolveUserPath } from "../utils.js";
 
 export type CacheTraceStage =
@@ -77,7 +78,22 @@ type CacheTraceWriter = {
   write: (line: string) => void;
 };
 
-const writers = new Map<string, CacheTraceWriter>();
+/** Maximum cached trace writers to prevent unbounded memory growth. */
+const MAX_TRACE_WRITERS = 5;
+const writers = new LruMap<string, CacheTraceWriter>(MAX_TRACE_WRITERS);
+
+/** Cache hit/miss counters for monitoring cache effectiveness. */
+const cacheStats = { hits: 0, misses: 0 };
+
+/** Get cache statistics for monitoring. */
+export function getCacheTraceStats(): { hits: number; misses: number; hitRate: number } {
+  const total = cacheStats.hits + cacheStats.misses;
+  return {
+    hits: cacheStats.hits,
+    misses: cacheStats.misses,
+    hitRate: total > 0 ? cacheStats.hits / total : 0,
+  };
+}
 
 function resolveCacheTraceConfig(params: CacheTraceInit): CacheTraceConfig {
   const env = params.env ?? process.env;
@@ -105,7 +121,11 @@ function resolveCacheTraceConfig(params: CacheTraceInit): CacheTraceConfig {
 
 function getWriter(filePath: string): CacheTraceWriter {
   const existing = writers.get(filePath);
-  if (existing) return existing;
+  if (existing) {
+    cacheStats.hits++;
+    return existing;
+  }
+  cacheStats.misses++;
 
   const dir = path.dirname(filePath);
   const ready = fs.mkdir(dir, { recursive: true }).catch(() => undefined);

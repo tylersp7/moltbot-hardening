@@ -69,6 +69,10 @@ import type { EmbeddedPiCompactResult } from "./types.js";
 import { formatUserTime, resolveUserTimeFormat, resolveUserTimezone } from "../date-time.js";
 import { describeUnknownError, mapThinkingLevel, resolveExecToolDefaults } from "./utils.js";
 import { buildTtsSystemPromptHint } from "../../tts/tts.js";
+import {
+  getCompactionQualityTracker,
+  createCompactionEventFromResult,
+} from "../compaction-quality-tracker.js";
 
 export type CompactEmbeddedPiSessionParams = {
   sessionId: string;
@@ -424,7 +428,9 @@ export async function compactEmbeddedPiSessionDirect(
         if (limited.length > 0) {
           session.agent.replaceMessages(limited);
         }
+        const compactionStartedAt = Date.now();
         const result = await session.compact(params.customInstructions);
+        const compactionDurationMs = Date.now() - compactionStartedAt;
         // Estimate tokens after compaction by summing token estimates for remaining messages
         let tokensAfter: number | undefined;
         try {
@@ -440,6 +446,26 @@ export async function compactEmbeddedPiSessionDirect(
           // If estimation fails, leave tokensAfter undefined
           tokensAfter = undefined;
         }
+
+        // Track compaction quality for ML feedback loop
+        const compactionTracker = getCompactionQualityTracker();
+        const details = result.details as
+          | { messagesCompacted?: number; toolCallsCompacted?: number }
+          | undefined;
+        compactionTracker.recordCompaction(
+          createCompactionEventFromResult({
+            sessionId: params.sessionId,
+            provider,
+            model: modelId,
+            success: true,
+            tokensBefore: result.tokensBefore,
+            tokensAfter,
+            messagesCompacted: details?.messagesCompacted,
+            toolCallsCompacted: details?.toolCallsCompacted,
+            durationMs: compactionDurationMs,
+          }),
+        );
+
         return {
           ok: true,
           compacted: true,

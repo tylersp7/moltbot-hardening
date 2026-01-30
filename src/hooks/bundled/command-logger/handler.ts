@@ -26,7 +26,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { createSubsystemLogger } from "../../../logging/subsystem.js";
 import type { HookHandler } from "../../hooks.js";
+
+const log = createSubsystemLogger("hook:command-logger");
 
 /**
  * Log all command events to a file
@@ -55,10 +58,7 @@ const logCommand: HookHandler = async (event) => {
 
     await fs.appendFile(logFile, logLine, "utf-8");
   } catch (err) {
-    console.error(
-      "[command-logger] Failed to log command:",
-      err instanceof Error ? err.message : String(err),
-    );
+    log.error(`failed to log command: ${err instanceof Error ? err.message : String(err)}`);
   }
 };
 

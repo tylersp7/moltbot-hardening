@@ -23,6 +23,13 @@ import type { ChatAttachment, ChatQueueItem, CronFormState } from "./ui-types";
 import type { EventLogEntry } from "./app-events";
 import type { SkillMessage } from "./controllers/skills";
 import type {
+  TrackerStats,
+  ModelTrackerEntry,
+  ToolTrackerEntry,
+  CompactionEvent,
+  MemorySearchEvent,
+} from "./controllers/trackers";
+import type {
   ExecApprovalsFile,
   ExecApprovalsSnapshot,
 } from "./controllers/exec-approvals";
@@ -146,6 +153,14 @@ export type AppViewState = {
   logsLevelFilters: Record<LogLevel, boolean>;
   logsAutoFollow: boolean;
   logsTruncated: boolean;
+  trackersLoading: boolean;
+  trackersError: string | null;
+  trackersStats: TrackerStats | null;
+  trackersModels: Record<string, ModelTrackerEntry>;
+  trackersTools: Record<string, ToolTrackerEntry>;
+  trackersCompactionEvents: CompactionEvent[];
+  trackersMemoryEvents: MemorySearchEvent[];
+  trackersActiveSection: "overview" | "models" | "tools" | "compaction" | "memory";
   client: GatewayBrowserClient | null;
   connect: () => void;
   setTab: (tab: Tab) => void;

@@ -48,7 +48,7 @@ export function createMemorySearchTool(options: {
         return jsonResult({ results: [], disabled: true, error });
       }
       try {
-        const results = await manager.search(query, {
+        const { results, searchId } = await manager.search(query, {
           maxResults,
           minScore,
           sessionKey: options.agentSessionKey,
@@ -56,6 +56,7 @@ export function createMemorySearchTool(options: {
         const status = manager.status();
         return jsonResult({
           results,
+          searchId,
           provider: status.provider,
           model: status.model,
           fallback: status.fallback,

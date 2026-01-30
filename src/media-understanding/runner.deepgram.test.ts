@@ -59,9 +59,9 @@ describe("runCapability deepgram provider options", () => {
               deepgram: {
                 detect_language: true,
                 punctuate: true,
+                smart_format: false, // will be overridden by entry-level config
               },
             },
-            deepgram: { smartFormat: true },
             models: [
               {
                 provider: "deepgram",
@@ -70,7 +70,7 @@ describe("runCapability deepgram provider options", () => {
                 headers: { "X-Entry": "3" },
                 providerOptions: {
                   deepgram: {
-                    detectLanguage: false,
+                    detect_language: false,
                     punctuate: false,
                     smart_format: true,
                   },

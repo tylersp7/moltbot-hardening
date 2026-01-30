@@ -46,6 +46,8 @@ import { searchKeyword, searchVector } from "./manager-search.js";
 import { ensureMemoryIndexSchema } from "./memory-schema.js";
 import { requireNodeSqlite } from "./sqlite.js";
 import { loadSqliteVecExtension } from "./sqlite-vec.js";
+import { getMemorySearchTracker } from "../agents/memory-search-tracker.js";
+import { LruMap } from "../utils/lru-map.js";
 
 type MemorySource = "memory" | "sessions";
 
@@ -56,6 +58,17 @@ export type MemorySearchResult = {
   score: number;
   snippet: string;
   source: MemorySource;
+};
+
+/**
+ * Response from memory search including results and tracking ID.
+ * Use `searchId` with `getMemorySearchTracker().markResultsUsed(searchId)`
+ * to close the ML feedback loop when results are actually used.
+ */
+export type MemorySearchResponse = {
+  results: MemorySearchResult[];
+  /** Unique ID for tracking usage in ML feedback loop */
+  searchId: string;
 };
 
 type MemoryIndexMeta = {
@@ -111,7 +124,9 @@ const EMBEDDING_BATCH_TIMEOUT_LOCAL_MS = 10 * 60_000;
 
 const log = createSubsystemLogger("memory");
 
-const INDEX_CACHE = new Map<string, MemoryIndexManager>();
+/** Maximum cached memory index managers to prevent unbounded memory growth. */
+const INDEX_CACHE_MAX_SIZE = 100;
+const INDEX_CACHE = new LruMap<string, MemoryIndexManager>(INDEX_CACHE_MAX_SIZE);
 
 const vectorToBlob = (embedding: number[]): Buffer =>
   Buffer.from(new Float32Array(embedding).buffer);
@@ -166,10 +181,11 @@ export class MemoryIndexManager {
   private sessionsDirty = false;
   private sessionsDirtyFiles = new Set<string>();
   private sessionPendingFiles = new Set<string>();
-  private sessionDeltas = new Map<
+  /** LRU-bounded session delta tracking (max 500 session files per manager). */
+  private sessionDeltas = new LruMap<
     string,
     { lastSize: number; pendingBytes: number; pendingMessages: number }
-  >();
+  >(500);
   private sessionWarm = new Set<string>();
   private syncing: Promise<void> | null = null;
 
@@ -266,7 +282,8 @@ export class MemoryIndexManager {
       minScore?: number;
       sessionKey?: string;
     },
-  ): Promise<MemorySearchResult[]> {
+  ): Promise<MemorySearchResponse> {
+    const searchStartedAt = Date.now();
     void this.warmSession(opts?.sessionKey);
     if (this.settings.sync.onSearch && (this.dirty || this.sessionsDirty)) {
       void this.sync({ reason: "search" }).catch((err) => {
@@ -274,7 +291,7 @@ export class MemoryIndexManager {
       });
     }
     const cleaned = query.trim();
-    if (!cleaned) return [];
+    if (!cleaned) return { results: [], searchId: "" };
     const minScore = opts?.minScore ?? this.settings.query.minScore;
     const maxResults = opts?.maxResults ?? this.settings.query.maxResults;
     const hybrid = this.settings.query.hybrid;
@@ -293,18 +310,37 @@ export class MemoryIndexManager {
       ? await this.searchVector(queryVec, candidates).catch(() => [])
       : [];
 
+    let results: MemorySearchResult[];
+    let searchType: "semantic" | "keyword" | "hybrid";
+
     if (!hybrid.enabled) {
-      return vectorResults.filter((entry) => entry.score >= minScore).slice(0, maxResults);
+      results = vectorResults.filter((entry) => entry.score >= minScore).slice(0, maxResults);
+      searchType = hasVector ? "semantic" : "keyword";
+    } else {
+      const merged = this.mergeHybridResults({
+        vector: vectorResults,
+        keyword: keywordResults,
+        vectorWeight: hybrid.vectorWeight,
+        textWeight: hybrid.textWeight,
+      });
+      results = merged.filter((entry) => entry.score >= minScore).slice(0, maxResults);
+      searchType = "hybrid";
     }
 
-    const merged = this.mergeHybridResults({
-      vector: vectorResults,
-      keyword: keywordResults,
-      vectorWeight: hybrid.vectorWeight,
-      textWeight: hybrid.textWeight,
+    // Track search for ML feedback loop
+    const searchDurationMs = Date.now() - searchStartedAt;
+    const topScores = results.slice(0, 5).map((r) => r.score);
+    const searchId = getMemorySearchTracker().recordSearch({
+      sessionId: opts?.sessionKey ?? this.agentId,
+      query: cleaned,
+      resultCount: results.length,
+      topScores,
+      durationMs: searchDurationMs,
+      memoryStore: this.provider.model,
+      searchType,
     });
 
-    return merged.filter((entry) => entry.score >= minScore).slice(0, maxResults);
+    return { results, searchId };
   }
 
   private async searchVector(
@@ -620,6 +656,11 @@ export class MemoryIndexManager {
       this.sessionUnsubscribe();
       this.sessionUnsubscribe = null;
     }
+    // Clear internal state to free memory
+    this.sessionsDirtyFiles.clear();
+    this.sessionPendingFiles.clear();
+    this.sessionDeltas.clear();
+    this.sessionWarm.clear();
     this.db.close();
     INDEX_CACHE.delete(this.cacheKey);
   }
@@ -2229,4 +2270,28 @@ export class MemoryIndexManager {
       )
       .run(entry.path, options.source, entry.hash, entry.mtimeMs, entry.size);
   }
+}
+
+/**
+ * Mark memory search results as used (for ML feedback loop).
+ * Call this when results from a memory search are actually used in the response.
+ */
+export function markMemoryResultsUsed(searchId: string): void {
+  getMemorySearchTracker().markResultsUsed(searchId);
+}
+
+/**
+ * Mark memory search results as ignored (for ML feedback loop).
+ * Call this when results from a memory search were returned but not used.
+ */
+export function markMemoryResultsIgnored(searchId: string): void {
+  getMemorySearchTracker().markResultsIgnored(searchId);
+}
+
+/**
+ * Record explicit user/agent feedback on memory search results.
+ * This is for explicit signals (thumbs up/down, "this was helpful", etc.)
+ */
+export function recordMemorySearchFeedback(searchId: string, helpful: boolean): void {
+  getMemorySearchTracker().recordExplicitFeedback(searchId, helpful);
 }

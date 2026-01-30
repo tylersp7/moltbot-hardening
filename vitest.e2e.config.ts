@@ -18,5 +18,8 @@ export default defineConfig({
       "**/vendor/**",
       "dist/Moltbot.app/**",
     ],
+    // E2E tests may involve network ops, DB setup, etc. - use longer timeouts
+    testTimeout: 60_000, // 60 seconds per test
+    hookTimeout: 30_000, // 30 seconds for beforeAll/afterAll hooks
   },
 });

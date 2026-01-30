@@ -48,6 +48,8 @@ export type ProfileUsageStats = {
   errorCount?: number;
   failureCounts?: Partial<Record<AuthProfileFailureReason, number>>;
   lastFailureAt?: number;
+  /** Number of successful API calls (for success rate tracking) */
+  successCount?: number;
 };
 
 export type AuthProfileStore = {

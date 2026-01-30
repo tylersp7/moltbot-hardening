@@ -309,15 +309,18 @@ describe("memory cli", () => {
     const close = vi.fn(async () => {
       throw new Error("close boom");
     });
-    const search = vi.fn(async () => [
-      {
-        path: "memory/2026-01-12.md",
-        startLine: 1,
-        endLine: 2,
-        score: 0.5,
-        snippet: "Hello",
-      },
-    ]);
+    const search = vi.fn(async () => ({
+      results: [
+        {
+          path: "memory/2026-01-12.md",
+          startLine: 1,
+          endLine: 2,
+          score: 0.5,
+          snippet: "Hello",
+        },
+      ],
+      searchId: "test-search-1",
+    }));
     getMemorySearchManager.mockResolvedValueOnce({
       manager: {
         search,

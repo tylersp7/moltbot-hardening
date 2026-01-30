@@ -6,7 +6,15 @@ import { defineConfig } from "vitest/config";
 const repoRoot = path.dirname(fileURLToPath(import.meta.url));
 const isCI = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
 const isWindows = process.platform === "win32";
-const localWorkers = Math.max(4, Math.min(16, os.cpus().length));
+
+// Memory-aware worker calculation to prevent OOM on low-RAM systems
+const totalMemGB = os.totalmem() / 1024 / 1024 / 1024;
+const freeMemGB = os.freemem() / 1024 / 1024 / 1024;
+// Each vitest worker + Node process can use 300-500MB; be conservative
+const memBasedWorkers = Math.max(1, Math.floor(freeMemGB / 0.5));
+const cpuBasedWorkers = Math.max(2, Math.min(16, os.cpus().length));
+// Use the lower of CPU-based or memory-based limits
+const localWorkers = Math.min(cpuBasedWorkers, memBasedWorkers, totalMemGB < 8 ? 4 : 8);
 const ciWorkers = isWindows ? 2 : 3;
 
 export default defineConfig({

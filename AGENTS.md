@@ -35,6 +35,13 @@
   `pkill -9 -f moltbot-gateway || true; nohup moltbot gateway run --bind loopback --port 18789 --force > /tmp/moltbot-gateway.log 2>&1 &`
 - Verify: `moltbot channels status --probe`, `ss -ltnp | rg 18789`, `tail -n 120 /tmp/moltbot-gateway.log`.
 
+## Helper VPS (Tailscale)
+- Access: `ssh helper-vps-ts` (requires Tailscale connected)
+- Moltbot path: `/home/ops7209/moltbot`
+- Sync code: `cd ~/moltbot && git pull origin main`
+- Config: `~/.clawdbot/moltbot.json`
+- Gateway process names: `moltbot`, `moltbot-gateway` (check with `pgrep -a moltbot`)
+
 ## Build, Test, and Development Commands
 - Runtime baseline: Node **22+** (keep Node + Bun paths working).
 - Install deps: `pnpm install`

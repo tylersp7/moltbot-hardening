@@ -66,11 +66,13 @@ type MigrationLogger = {
 let autoMigrateChecked = false;
 let autoMigrateStateDirChecked = false;
 
-function isSurfaceGroupKey(key: string): boolean {
+/** @internal Exported for testing. */
+export function isSurfaceGroupKey(key: string): boolean {
   return key.includes(":group:") || key.includes(":channel:");
 }
 
-function isLegacyGroupKey(key: string): boolean {
+/** @internal Exported for testing. */
+export function isLegacyGroupKey(key: string): boolean {
   const trimmed = key.trim();
   if (!trimmed) return false;
   if (trimmed.startsWith("group:")) return true;
@@ -82,7 +84,8 @@ function isLegacyGroupKey(key: string): boolean {
   return false;
 }
 
-function canonicalizeSessionKeyForAgent(params: {
+/** @internal Exported for testing. */
+export function canonicalizeSessionKeyForAgent(params: {
   key: string;
   agentId: string;
   mainKey: string;
@@ -171,7 +174,8 @@ function resolveUpdatedAt(entry: SessionEntryLike): number {
     : 0;
 }
 
-function mergeSessionEntry(params: {
+/** @internal Exported for testing. */
+export function mergeSessionEntry(params: {
   existing: SessionEntryLike | undefined;
   incoming: SessionEntryLike;
   preferIncomingOnTie?: boolean;

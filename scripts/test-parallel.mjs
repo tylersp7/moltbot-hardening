@@ -28,15 +28,37 @@ const shardCount = isWindowsCi ? (Number.isFinite(shardOverride) && shardOverrid
 const windowsCiArgs = isWindowsCi ? ["--no-file-parallelism", "--dangerouslyIgnoreUnhandledErrors"] : [];
 const overrideWorkers = Number.parseInt(process.env.CLAWDBOT_TEST_WORKERS ?? "", 10);
 const resolvedOverride = Number.isFinite(overrideWorkers) && overrideWorkers > 0 ? overrideWorkers : null;
-const parallelRuns = isWindowsCi ? [] : runs.filter((entry) => entry.name !== "gateway");
-const serialRuns = isWindowsCi ? runs : runs.filter((entry) => entry.name === "gateway");
-const localWorkers = Math.max(4, Math.min(16, os.cpus().length));
+
+// Memory-aware configuration to prevent OOM on low-RAM systems
+// Override with CLAWDBOT_TEST_PARALLEL=1 to force parallel execution
+const totalMemGB = os.totalmem() / 1024 / 1024 / 1024;
+const freeMemGB = os.freemem() / 1024 / 1024 / 1024;
+const forceParallel = process.env.CLAWDBOT_TEST_PARALLEL === "1";
+const isLowMemory = !forceParallel && (totalMemGB < 10 || freeMemGB < 4);
+
+// On low-memory systems, run all tests sequentially to avoid parallel vitest instances.
+// Gateway tests use dynamic ports (getFreePort) and isolated temp directories,
+// so they can safely run in parallel with unit and extension tests.
+const parallelRuns = isWindowsCi || isLowMemory ? [] : runs;
+const serialRuns = isWindowsCi || isLowMemory ? runs : [];
+
+// Memory-based worker calculation
+const memBasedWorkers = Math.max(1, Math.floor(freeMemGB / 0.5));
+const cpuBasedWorkers = Math.max(2, Math.min(16, os.cpus().length));
+const localWorkers = isLowMemory ? Math.min(4, memBasedWorkers) : Math.min(cpuBasedWorkers, 8);
+
 const parallelCount = Math.max(1, parallelRuns.length);
 const perRunWorkers = Math.max(1, Math.floor(localWorkers / parallelCount));
 const macCiWorkers = isCI && isMacOS ? 1 : perRunWorkers;
 // Keep worker counts predictable for local runs; trim macOS CI workers to avoid worker crashes/OOM.
 // In CI on linux/windows, prefer Vitest defaults to avoid cross-test interference from lower worker counts.
 const maxWorkers = resolvedOverride ?? (isCI && !isMacOS ? null : macCiWorkers);
+
+if (isLowMemory && !isCI) {
+  console.log(
+    `[test] Low memory detected (${totalMemGB.toFixed(1)}GB total, ${freeMemGB.toFixed(1)}GB free) - running tests sequentially with ${maxWorkers} workers`,
+  );
+}
 
 const WARNING_SUPPRESSION_FLAGS = [
   "--disable-warning=ExperimentalWarning",

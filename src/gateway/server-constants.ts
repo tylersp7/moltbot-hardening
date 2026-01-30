@@ -26,5 +26,9 @@ export const getHandshakeTimeoutMs = () => {
 };
 export const TICK_INTERVAL_MS = 30_000;
 export const HEALTH_REFRESH_INTERVAL_MS = 60_000;
+// WebSocket idle timeout: disconnect clients that don't respond to pings for 5 minutes
+export const WS_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+// Ping interval for WebSocket keepalive (every 30 seconds)
+export const WS_PING_INTERVAL_MS = 30_000;
 export const DEDUPE_TTL_MS = 5 * 60_000;
 export const DEDUPE_MAX = 1000;

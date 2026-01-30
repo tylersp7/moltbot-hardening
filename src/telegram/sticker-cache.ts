@@ -16,6 +16,8 @@ import { resolveAutoImageModel } from "../media-understanding/runner.js";
 
 const CACHE_FILE = path.join(STATE_DIR, "telegram", "sticker-cache.json");
 const CACHE_VERSION = 1;
+// TTL for cached stickers: 30 days
+const STICKER_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface CachedSticker {
   fileId: string;
@@ -43,6 +45,27 @@ function loadCache(): StickerCache {
     return { version: CACHE_VERSION, stickers: {} };
   }
   return cache;
+}
+
+/**
+ * Remove stickers older than TTL from the cache.
+ * @returns Number of stickers removed
+ */
+export function cleanExpiredStickers(ttlMs = STICKER_CACHE_TTL_MS): number {
+  const cache = loadCache();
+  const now = Date.now();
+  let removed = 0;
+  for (const [id, sticker] of Object.entries(cache.stickers)) {
+    const cachedAtMs = new Date(sticker.cachedAt).getTime();
+    if (now - cachedAtMs > ttlMs) {
+      delete cache.stickers[id];
+      removed++;
+    }
+  }
+  if (removed > 0) {
+    saveCache(cache);
+  }
+  return removed;
 }
 
 function saveCache(cache: StickerCache): void {
@@ -124,11 +147,24 @@ export function getAllCachedStickers(): CachedSticker[] {
 /**
  * Get cache statistics.
  */
-export function getCacheStats(): { count: number; oldestAt?: string; newestAt?: string } {
+export function getCacheStats(): {
+  count: number;
+  oldestAt?: string;
+  newestAt?: string;
+  expiredCount?: number;
+} {
   const cache = loadCache();
   const stickers = Object.values(cache.stickers);
   if (stickers.length === 0) {
     return { count: 0 };
+  }
+  const now = Date.now();
+  let expiredCount = 0;
+  for (const sticker of stickers) {
+    const cachedAtMs = new Date(sticker.cachedAt).getTime();
+    if (now - cachedAtMs > STICKER_CACHE_TTL_MS) {
+      expiredCount++;
+    }
   }
   const sorted = [...stickers].sort(
     (a, b) => new Date(a.cachedAt).getTime() - new Date(b.cachedAt).getTime(),
@@ -137,6 +173,7 @@ export function getCacheStats(): { count: number; oldestAt?: string; newestAt?: 
     count: stickers.length,
     oldestAt: sorted[0]?.cachedAt,
     newestAt: sorted[sorted.length - 1]?.cachedAt,
+    expiredCount: expiredCount > 0 ? expiredCount : undefined,
   };
 }
 

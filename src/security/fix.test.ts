@@ -264,4 +264,190 @@ describe("security fix", () => {
     expectPerms((await fs.stat(sessionsStorePath)).mode & 0o777, 0o600);
     expectPerms((await fs.stat(includePath)).mode & 0o777, 0o600);
   });
+
+  it("skips symlinked state directory", async () => {
+    // Skip on Windows - symlinks behave differently
+    if (isWindows) return;
+
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "moltbot-security-fix-symlink-"));
+    const realStateDir = path.join(tmp, ".moltbot");
+    const symlinkStateDir = path.join(tmp, ".clawdbot");
+
+    await fs.mkdir(realStateDir, { recursive: true, mode: 0o755 });
+    await fs.symlink(realStateDir, symlinkStateDir);
+
+    const configPath = path.join(realStateDir, "moltbot.json");
+    await fs.writeFile(configPath, "{}\n", "utf-8");
+
+    const env = {
+      ...process.env,
+      CLAWDBOT_STATE_DIR: symlinkStateDir,
+      CLAWDBOT_CONFIG_PATH: "",
+    };
+
+    const res = await fixSecurityFootguns({ env });
+
+    // Should skip the symlink
+    const stateDirAction = res.actions.find((a) => a.path === symlinkStateDir);
+    expect(stateDirAction?.ok).toBe(false);
+    expect(stateDirAction?.skipped).toBe("symlink");
+
+    await fs.rm(tmp, { recursive: true, force: true });
+  });
+
+  it("skips already-correct permissions", async () => {
+    if (isWindows) return;
+
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "moltbot-security-fix-skip-"));
+    const stateDir = path.join(tmp, "state");
+    await fs.mkdir(stateDir, { recursive: true, mode: 0o700 });
+
+    const configPath = path.join(stateDir, "moltbot.json");
+    await fs.writeFile(configPath, "{}\n", "utf-8");
+    await fs.chmod(configPath, 0o600);
+
+    const env = {
+      ...process.env,
+      CLAWDBOT_STATE_DIR: stateDir,
+      CLAWDBOT_CONFIG_PATH: "",
+    };
+
+    const res = await fixSecurityFootguns({ env });
+
+    const stateDirAction = res.actions.find((a) => a.path === stateDir);
+    expect(stateDirAction?.ok).toBe(false);
+    expect(stateDirAction?.skipped).toBe("already");
+
+    const configAction = res.actions.find((a) => a.path === configPath);
+    expect(configAction?.ok).toBe(false);
+    expect(configAction?.skipped).toBe("already");
+  });
+
+  it("handles missing files gracefully", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "moltbot-security-fix-missing-"));
+    const stateDir = path.join(tmp, "state");
+    await fs.mkdir(stateDir, { recursive: true, mode: 0o755 });
+
+    const configPath = path.join(stateDir, "moltbot.json");
+    await fs.writeFile(
+      configPath,
+      JSON.stringify({ agents: { list: [{ id: "test-agent" }] } }),
+      "utf-8",
+    );
+
+    const env = {
+      ...process.env,
+      CLAWDBOT_STATE_DIR: stateDir,
+      CLAWDBOT_CONFIG_PATH: "",
+    };
+
+    const res = await fixSecurityFootguns({ env });
+
+    // Should still complete even with missing agent dirs
+    expect(res.errors.length).toBe(0);
+
+    // Missing paths should be skipped
+    const agentAction = res.actions.find((a) => a.path.includes("agents/test-agent/agent"));
+    expect(agentAction?.skipped).toBe("missing");
+  });
+
+  it("applies Windows ACL reset on win32 platform", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "moltbot-security-fix-win-"));
+    const stateDir = path.join(tmp, "state");
+    await fs.mkdir(stateDir, { recursive: true });
+
+    const configPath = path.join(stateDir, "moltbot.json");
+    await fs.writeFile(configPath, "{}\n", "utf-8");
+
+    const execCalls: { command: string; args: string[] }[] = [];
+    const mockExec = async (command: string, args: string[]) => {
+      execCalls.push({ command, args });
+      return { stdout: "", stderr: "" };
+    };
+
+    const env = {
+      ...process.env,
+      CLAWDBOT_STATE_DIR: stateDir,
+      CLAWDBOT_CONFIG_PATH: "",
+      USERNAME: "TestUser",
+      USERDOMAIN: "WORKGROUP",
+    };
+
+    const res = await fixSecurityFootguns({
+      env,
+      platform: "win32",
+      exec: mockExec,
+    });
+
+    // Should have icacls calls for stateDir and configPath
+    const icaclsActions = res.actions.filter((a) => a.kind === "icacls" && a.ok);
+    expect(icaclsActions.length).toBeGreaterThan(0);
+    expect(execCalls.some((c) => c.command === "icacls")).toBe(true);
+  });
+
+  it("handles nested include files", async () => {
+    if (isWindows) return;
+
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "moltbot-security-fix-nested-"));
+    const stateDir = path.join(tmp, "state");
+    await fs.mkdir(stateDir, { recursive: true });
+
+    const level1Path = path.join(stateDir, "level1.json5");
+    const level2Path = path.join(stateDir, "level2.json5");
+
+    await fs.writeFile(level2Path, '{ "logging": { "level": "debug" } }\n', "utf-8");
+    await fs.chmod(level2Path, 0o644);
+
+    await fs.writeFile(level1Path, '{ "$include": "./level2.json5" }\n', "utf-8");
+    await fs.chmod(level1Path, 0o644);
+
+    const configPath = path.join(stateDir, "moltbot.json");
+    await fs.writeFile(configPath, '{ "$include": "./level1.json5", "channels": {} }\n', "utf-8");
+    await fs.chmod(configPath, 0o644);
+
+    const env = {
+      ...process.env,
+      CLAWDBOT_STATE_DIR: stateDir,
+      CLAWDBOT_CONFIG_PATH: "",
+    };
+
+    const res = await fixSecurityFootguns({ env });
+    // May have issues due to parsing but should still tighten perms
+    // Check that include files got fixed
+    const level1Action = res.actions.find((a) => a.path === level1Path);
+    const level2Action = res.actions.find((a) => a.path === level2Path);
+    expect(level1Action).toBeDefined();
+    expect(level2Action).toBeDefined();
+
+    // Both include files should have tightened perms
+    expectPerms((await fs.stat(level1Path)).mode & 0o777, 0o600);
+    expectPerms((await fs.stat(level2Path)).mode & 0o777, 0o600);
+  });
+
+  it("handles msteams groupPolicy fix", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "moltbot-security-fix-msteams-"));
+    const stateDir = path.join(tmp, "state");
+    await fs.mkdir(stateDir, { recursive: true });
+
+    const configPath = path.join(stateDir, "moltbot.json");
+    await fs.writeFile(
+      configPath,
+      `${JSON.stringify({ channels: { msteams: { groupPolicy: "open" } } }, null, 2)}\n`,
+      "utf-8",
+    );
+
+    const env = {
+      ...process.env,
+      CLAWDBOT_STATE_DIR: stateDir,
+      CLAWDBOT_CONFIG_PATH: "",
+    };
+
+    const res = await fixSecurityFootguns({ env });
+    expect(res.ok).toBe(true);
+    expect(res.changes).toContain("channels.msteams.groupPolicy=open -> allowlist");
+
+    const parsed = JSON.parse(await fs.readFile(configPath, "utf-8")) as Record<string, unknown>;
+    const channels = parsed.channels as Record<string, Record<string, unknown>>;
+    expect(channels.msteams.groupPolicy).toBe("allowlist");
+  });
 });

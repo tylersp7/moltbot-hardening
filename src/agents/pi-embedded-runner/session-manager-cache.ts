@@ -2,13 +2,18 @@ import { Buffer } from "node:buffer";
 import fs from "node:fs/promises";
 
 import { isCacheEnabled, resolveCacheTtlMs } from "../../config/cache-utils.js";
+import { LruMap } from "../../utils/lru-map.js";
 
 type SessionManagerCacheEntry = {
   sessionFile: string;
   loadedAt: number;
 };
 
-const SESSION_MANAGER_CACHE = new Map<string, SessionManagerCacheEntry>();
+/** Max number of cached session file entries to prevent unbounded memory growth */
+const SESSION_MANAGER_CACHE_MAX_SIZE = 500;
+const SESSION_MANAGER_CACHE = new LruMap<string, SessionManagerCacheEntry>(
+  SESSION_MANAGER_CACHE_MAX_SIZE,
+);
 const DEFAULT_SESSION_MANAGER_TTL_MS = 45_000; // 45 seconds
 
 function getSessionManagerTtl(): number {

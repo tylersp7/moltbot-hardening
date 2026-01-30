@@ -1,5 +1,6 @@
 import type { Server as HttpServer } from "node:http";
 import type { WebSocketServer } from "ws";
+import { closeTrackerDb, saveAllTrackers } from "../agents/tracker-persistence.js";
 import type { CanvasHostHandler, CanvasHostServer } from "../canvas-host/server.js";
 import { type ChannelId, listChannelPlugins } from "../channels/plugins/index.js";
 import { stopGmailWatcher } from "../hooks/gmail-watcher.js";
@@ -21,6 +22,8 @@ export function createGatewayCloseHandler(params: {
   healthInterval: ReturnType<typeof setInterval>;
   dedupeCleanup: ReturnType<typeof setInterval>;
   mediaCleanup: ReturnType<typeof setInterval>;
+  wsPingInterval?: ReturnType<typeof setInterval>;
+  stickerCleanupInterval?: ReturnType<typeof setInterval>;
   agentUnsub: (() => void) | null;
   heartbeatUnsub: (() => void) | null;
   chatRunState: { clear: () => void };
@@ -38,6 +41,15 @@ export function createGatewayCloseHandler(params: {
       typeof opts?.restartExpectedMs === "number" && Number.isFinite(opts.restartExpectedMs)
         ? Math.max(0, Math.floor(opts.restartExpectedMs))
         : null;
+
+    // Save ML feedback tracker data before shutdown.
+    try {
+      saveAllTrackers();
+      closeTrackerDb();
+    } catch {
+      /* best-effort persistence */
+    }
+
     if (params.bonjourStop) {
       try {
         await params.bonjourStop();
@@ -83,6 +95,8 @@ export function createGatewayCloseHandler(params: {
     clearInterval(params.healthInterval);
     clearInterval(params.dedupeCleanup);
     clearInterval(params.mediaCleanup);
+    if (params.wsPingInterval) clearInterval(params.wsPingInterval);
+    if (params.stickerCleanupInterval) clearInterval(params.stickerCleanupInterval);
     if (params.agentUnsub) {
       try {
         params.agentUnsub();

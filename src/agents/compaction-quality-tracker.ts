@@ -34,6 +34,24 @@ export type CompactionEvent = {
   durationMs?: number;
 };
 
+/** Per-session stats for pattern learning */
+export type SessionCompactionStats = {
+  /** Number of compactions in this session */
+  count: number;
+  /** Average compression ratio for this session */
+  avgCompressionRatio: number;
+  /** Best (lowest) compression ratio achieved */
+  bestCompressionRatio: number;
+  /** Total tokens saved in this session */
+  totalTokensSaved: number;
+  /** Success rate for this session */
+  successRate: number;
+  /** Average messages per compaction */
+  avgMessagesPerCompaction: number;
+  /** Trend: improving, stable, or degrading compression over time */
+  trend: "improving" | "stable" | "degrading";
+};
+
 /** Aggregated compaction statistics */
 export type CompactionStats = {
   /** Total number of compaction events */
@@ -301,6 +319,192 @@ export class CompactionQualityTracker {
    */
   getSessionEvents(sessionId: string): CompactionEvent[] {
     return this.events.filter((e) => e.sessionId === sessionId);
+  }
+
+  /**
+   * Get stats for a specific session (per-session pattern learning).
+   */
+  getSessionStats(sessionId: string): SessionCompactionStats | null {
+    const sessionEvents = this.getSessionEvents(sessionId);
+    if (sessionEvents.length === 0) return null;
+
+    const successfulEvents = sessionEvents.filter((e) => e.success);
+    if (successfulEvents.length === 0) {
+      return {
+        count: sessionEvents.length,
+        avgCompressionRatio: 1.0,
+        bestCompressionRatio: 1.0,
+        totalTokensSaved: 0,
+        successRate: 0,
+        avgMessagesPerCompaction: 0,
+        trend: "stable",
+      };
+    }
+
+    const ratios = successfulEvents.map((e) => this.getCompressionRatio(e));
+    const totalTokensSaved = successfulEvents.reduce((sum, e) => sum + this.getTokensSaved(e), 0);
+    const totalMessages = successfulEvents.reduce((sum, e) => sum + e.messagesCompacted, 0);
+
+    // Calculate trend by comparing first half vs second half
+    const trend = this.calculateTrend(successfulEvents);
+
+    return {
+      count: sessionEvents.length,
+      avgCompressionRatio: ratios.reduce((a, b) => a + b, 0) / ratios.length,
+      bestCompressionRatio: Math.min(...ratios),
+      totalTokensSaved,
+      successRate: successfulEvents.length / sessionEvents.length,
+      avgMessagesPerCompaction: totalMessages / successfulEvents.length,
+      trend,
+    };
+  }
+
+  /**
+   * Get patterns for all sessions with sufficient data.
+   * Returns sessions sorted by compression efficiency (best first).
+   */
+  getAllSessionPatterns(minEvents: number = 2): Array<{
+    sessionId: string;
+    stats: SessionCompactionStats;
+  }> {
+    const sessionMap = new Map<string, CompactionEvent[]>();
+    for (const event of this.events) {
+      const list = sessionMap.get(event.sessionId) ?? [];
+      list.push(event);
+      sessionMap.set(event.sessionId, list);
+    }
+
+    const patterns: Array<{ sessionId: string; stats: SessionCompactionStats }> = [];
+    for (const [sessionId] of sessionMap) {
+      const stats = this.getSessionStats(sessionId);
+      if (stats && stats.count >= minEvents) {
+        patterns.push({ sessionId, stats });
+      }
+    }
+
+    // Sort by compression efficiency (lower ratio = better)
+    patterns.sort((a, b) => a.stats.avgCompressionRatio - b.stats.avgCompressionRatio);
+    return patterns;
+  }
+
+  /**
+   * Predict compression ratio for next compaction in a session.
+   * Uses session history if available, falls back to global average.
+   */
+  predictSessionCompression(sessionId: string): {
+    predictedRatio: number;
+    confidence: "high" | "medium" | "low";
+    basis: "session" | "global" | "default";
+  } {
+    const sessionStats = this.getSessionStats(sessionId);
+
+    // Session has enough history for prediction
+    if (sessionStats && sessionStats.count >= 3 && sessionStats.successRate > 0.5) {
+      // Adjust prediction based on trend
+      let predicted = sessionStats.avgCompressionRatio;
+      if (sessionStats.trend === "improving") {
+        predicted *= 0.95; // Expect slightly better
+      } else if (sessionStats.trend === "degrading") {
+        predicted *= 1.05; // Expect slightly worse
+      }
+
+      return {
+        predictedRatio: Math.max(0.1, Math.min(1.0, predicted)),
+        confidence: sessionStats.count >= 5 ? "high" : "medium",
+        basis: "session",
+      };
+    }
+
+    // Fall back to global stats
+    const globalStats = this.getStats();
+    if (globalStats.successfulCompactions >= 3) {
+      return {
+        predictedRatio: globalStats.avgCompressionRatio,
+        confidence: globalStats.successfulCompactions >= 10 ? "medium" : "low",
+        basis: "global",
+      };
+    }
+
+    // No data available
+    return {
+      predictedRatio: this.config.targetCompressionRatio,
+      confidence: "low",
+      basis: "default",
+    };
+  }
+
+  /**
+   * Get recommended compaction settings for a session based on its patterns.
+   */
+  getSessionRecommendations(sessionId: string): {
+    shouldCompact: boolean;
+    reason: string;
+    suggestedMessageThreshold?: number;
+  } {
+    const stats = this.getSessionStats(sessionId);
+
+    // No history - use defaults
+    if (!stats || stats.count < 2) {
+      return {
+        shouldCompact: true,
+        reason: "insufficient history, using default settings",
+      };
+    }
+
+    // Poor success rate - maybe skip or use different provider
+    if (stats.successRate < 0.5) {
+      return {
+        shouldCompact: false,
+        reason: `low success rate (${(stats.successRate * 100).toFixed(0)}%)`,
+      };
+    }
+
+    // Very small message counts aren't worth compacting
+    if (stats.avgMessagesPerCompaction < 3) {
+      return {
+        shouldCompact: true,
+        reason: "consider larger batches for efficiency",
+        suggestedMessageThreshold: Math.max(5, Math.ceil(stats.avgMessagesPerCompaction * 2)),
+      };
+    }
+
+    // Good compression - proceed normally
+    if (stats.avgCompressionRatio < 0.4) {
+      return {
+        shouldCompact: true,
+        reason: `good compression history (${((1 - stats.avgCompressionRatio) * 100).toFixed(0)}% reduction)`,
+      };
+    }
+
+    // Mediocre compression - still proceed but note it
+    return {
+      shouldCompact: true,
+      reason: `moderate compression (${((1 - stats.avgCompressionRatio) * 100).toFixed(0)}% reduction)`,
+    };
+  }
+
+  /**
+   * Calculate trend by comparing first half vs second half of events.
+   */
+  private calculateTrend(events: CompactionEvent[]): SessionCompactionStats["trend"] {
+    if (events.length < 4) return "stable";
+
+    const midpoint = Math.floor(events.length / 2);
+    const firstHalf = events.slice(0, midpoint);
+    const secondHalf = events.slice(midpoint);
+
+    const firstAvg =
+      firstHalf.map((e) => this.getCompressionRatio(e)).reduce((a, b) => a + b, 0) /
+      firstHalf.length;
+    const secondAvg =
+      secondHalf.map((e) => this.getCompressionRatio(e)).reduce((a, b) => a + b, 0) /
+      secondHalf.length;
+
+    const diff = secondAvg - firstAvg;
+    // 5% threshold for trend detection
+    if (diff < -0.05) return "improving";
+    if (diff > 0.05) return "degrading";
+    return "stable";
   }
 
   /**

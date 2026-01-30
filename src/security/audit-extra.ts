@@ -94,7 +94,8 @@ export function collectAttackSurfaceSummaryFindings(cfg: MoltbotConfig): Securit
   ];
 }
 
-function isProbablySyncedPath(p: string): boolean {
+/** @internal Exported for testing. */
+export function isProbablySyncedPath(p: string): boolean {
   const s = p.toLowerCase();
   return (
     s.includes("icloud") ||
@@ -122,7 +123,8 @@ export function collectSyncedFolderFindings(params: {
   return findings;
 }
 
-function looksLikeEnvRef(value: string): boolean {
+/** @internal Exported for testing. */
+export function looksLikeEnvRef(value: string): boolean {
   const v = value.trim();
   return v.startsWith("${") && v.endsWith("}");
 }
@@ -253,7 +255,8 @@ const WEAK_TIER_MODEL_PATTERNS: Array<{ id: string; re: RegExp; label: string }>
   { id: "anthropic.haiku", re: /\bhaiku\b/i, label: "Haiku tier (smaller model)" },
 ];
 
-function inferParamBFromIdOrName(text: string): number | null {
+/** @internal Exported for testing. */
+export function inferParamBFromIdOrName(text: string): number | null {
   const raw = text.toLowerCase();
   const matches = raw.matchAll(/(?:^|[^a-z0-9])[a-z]?(\d+(?:\.\d+)?)b(?:[^a-z0-9]|$)/g);
   let best: number | null = null;
@@ -267,19 +270,23 @@ function inferParamBFromIdOrName(text: string): number | null {
   return best;
 }
 
-function isGptModel(id: string): boolean {
+/** @internal Exported for testing. */
+export function isGptModel(id: string): boolean {
   return /\bgpt-/i.test(id);
 }
 
-function isGpt5OrHigher(id: string): boolean {
+/** @internal Exported for testing. */
+export function isGpt5OrHigher(id: string): boolean {
   return /\bgpt-5(?:\b|[.-])/i.test(id);
 }
 
-function isClaudeModel(id: string): boolean {
+/** @internal Exported for testing. */
+export function isClaudeModel(id: string): boolean {
   return /\bclaude-/i.test(id);
 }
 
-function isClaude45OrHigher(id: string): boolean {
+/** @internal Exported for testing. */
+export function isClaude45OrHigher(id: string): boolean {
   // Match claude-*-4-5, claude-*-45, claude-*4.5, or opus-4-5/opus-45 variants
   // Examples that should match:
   //   claude-opus-4-5, claude-opus-45, claude-4.5, venice/claude-opus-45

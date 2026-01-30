@@ -2,6 +2,7 @@ import type { AgentEvent } from "@mariozechner/pi-agent-core";
 
 import { emitAgentEvent } from "../infra/agent-events.js";
 import { normalizeTextForComparison } from "./pi-embedded-helpers.js";
+import { getToolExecutionTracker, classifyToolError } from "./tool-execution-tracker.js";
 import { isMessagingTool, isMessagingToolSendAction } from "./pi-embedded-messaging.js";
 import type { EmbeddedPiSubscribeContext } from "./pi-embedded-subscribe.handlers.types.js";
 import {
@@ -41,6 +42,9 @@ export async function handleToolExecutionStart(
   const toolName = normalizeToolName(rawToolName);
   const toolCallId = String(evt.toolCallId);
   const args = evt.args;
+
+  // Track tool execution start for ML feedback loop
+  getToolExecutionTracker().startExecution(toolName, toolCallId);
 
   if (toolName === "read") {
     const record = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
@@ -155,13 +159,19 @@ export function handleToolExecutionEnd(
   ctx.state.toolMetas.push({ toolName, meta });
   ctx.state.toolMetaById.delete(toolCallId);
   ctx.state.toolSummaryById.delete(toolCallId);
+  // Track tool execution result for ML feedback loop
+  const toolTracker = getToolExecutionTracker();
   if (isToolError) {
     const errorMessage = extractToolErrorMessage(sanitizedResult);
+    const errorType = classifyToolError(errorMessage ?? "unknown");
+    toolTracker.recordFailure(toolName, errorType, toolCallId);
     ctx.state.lastToolError = {
       toolName,
       meta,
       error: errorMessage,
     };
+  } else {
+    toolTracker.recordSuccess(toolName, toolCallId);
   }
 
   // Commit messaging tool text on success, discard on error.

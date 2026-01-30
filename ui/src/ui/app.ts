@@ -247,6 +247,16 @@ export class MoltbotApp extends LitElement {
   @state() logsMaxBytes = 250_000;
   @state() logsAtBottom = true;
 
+  @state() trackersLoading = false;
+  @state() trackersError: string | null = null;
+  @state() trackersStats: import("./controllers/trackers").TrackerStats | null = null;
+  @state() trackersModels: Record<string, import("./controllers/trackers").ModelTrackerEntry> = {};
+  @state() trackersTools: Record<string, import("./controllers/trackers").ToolTrackerEntry> = {};
+  @state() trackersCompactionEvents: import("./controllers/trackers").CompactionEvent[] = [];
+  @state() trackersMemoryEvents: import("./controllers/trackers").MemorySearchEvent[] = [];
+  @state() trackersActiveSection: "overview" | "models" | "tools" | "compaction" | "memory" =
+    "overview";
+
   client: GatewayBrowserClient | null = null;
   private chatScrollFrame: number | null = null;
   private chatScrollTimeout: number | null = null;

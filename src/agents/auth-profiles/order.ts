@@ -194,6 +194,14 @@ export function resolveAuthProfileOrder(params: {
   return sorted;
 }
 
+function calculateSuccessRate(stats: { successCount?: number; errorCount?: number }): number {
+  const successes = stats.successCount ?? 0;
+  const errors = stats.errorCount ?? 0;
+  const total = successes + errors;
+  if (total === 0) return 1.0; // No data = assume good
+  return successes / total;
+}
+
 function orderProfilesByMode(order: string[], store: AuthProfileStore): string[] {
   const now = Date.now();
 
@@ -209,22 +217,28 @@ function orderProfilesByMode(order: string[], store: AuthProfileStore): string[]
     }
   }
 
-  // Sort available profiles by lastUsed (oldest first = round-robin)
-  // Then by lastUsed (oldest first = round-robin within type)
+  // Sort available profiles considering type, success rate, and round-robin
   const scored = available.map((profileId) => {
     const type = store.profiles[profileId]?.type;
     const typeScore = type === "oauth" ? 0 : type === "token" ? 1 : type === "api_key" ? 2 : 3;
-    const lastUsed = store.usageStats?.[profileId]?.lastUsed ?? 0;
-    return { profileId, typeScore, lastUsed };
+    const stats = store.usageStats?.[profileId] ?? {};
+    const lastUsed = stats.lastUsed ?? 0;
+    const successRate = calculateSuccessRate(stats);
+    // Profiles with < 50% success rate are deprioritized
+    const lowSuccessRate = successRate < 0.5;
+    return { profileId, typeScore, lastUsed, successRate, lowSuccessRate };
   });
 
   // Primary sort: type preference (oauth > token > api_key).
-  // Secondary sort: lastUsed (oldest first for round-robin within type).
+  // Secondary sort: low success rate profiles go to end of their type group.
+  // Tertiary sort: lastUsed (oldest first for round-robin within type).
   const sorted = scored
     .sort((a, b) => {
       // First by type (oauth > token > api_key)
       if (a.typeScore !== b.typeScore) return a.typeScore - b.typeScore;
-      // Then by lastUsed (oldest first)
+      // Deprioritize low success rate profiles within type
+      if (a.lowSuccessRate !== b.lowSuccessRate) return a.lowSuccessRate ? 1 : -1;
+      // Then by lastUsed (oldest first for round-robin)
       return a.lastUsed - b.lastUsed;
     })
     .map((entry) => entry.profileId);

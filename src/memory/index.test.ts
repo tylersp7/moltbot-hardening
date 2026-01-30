@@ -82,7 +82,7 @@ describe("memory index", () => {
     if (!result.manager) throw new Error("manager missing");
     manager = result.manager;
     await result.manager.sync({ force: true });
-    const results = await result.manager.search("alpha");
+    const { results } = await result.manager.search("alpha");
     expect(results.length).toBeGreaterThan(0);
     expect(results[0]?.path).toContain("memory/2026-01-12.md");
     const status = result.manager.status();
@@ -154,7 +154,7 @@ describe("memory index", () => {
     if (!second.manager) throw new Error("manager missing");
     manager = second.manager;
     await second.manager.sync({ reason: "test" });
-    const results = await second.manager.search("alpha");
+    const { results } = await second.manager.search("alpha");
     expect(results.length).toBeGreaterThan(0);
   });
 
@@ -252,7 +252,7 @@ describe("memory index", () => {
     if (!status.fts?.available) return;
 
     await manager.sync({ force: true });
-    const results = await manager.search("zebra");
+    const { results } = await manager.search("zebra");
     expect(results.length).toBeGreaterThan(0);
     expect(results[0]?.path).toContain("memory/2026-01-12.md");
   });
@@ -301,7 +301,7 @@ describe("memory index", () => {
     if (!status.fts?.available) return;
 
     await manager.sync({ force: true });
-    const results = await manager.search("alpha beta id123");
+    const { results } = await manager.search("alpha beta id123");
     expect(results.length).toBeGreaterThan(0);
     const paths = results.map((r) => r.path);
     expect(paths).toContain("memory/vector-only.md");
@@ -355,7 +355,7 @@ describe("memory index", () => {
     if (!status.fts?.available) return;
 
     await manager.sync({ force: true });
-    const results = await manager.search("alpha beta id123");
+    const { results } = await manager.search("alpha beta id123");
     expect(results.length).toBeGreaterThan(0);
     const paths = results.map((r) => r.path);
     expect(paths).toContain("memory/vector-only.md");

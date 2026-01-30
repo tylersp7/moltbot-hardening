@@ -141,6 +141,13 @@ export function attachGatewayWsConnectionHandler(params: {
       close();
     });
 
+    // Track pong responses for idle timeout detection
+    socket.on("pong", () => {
+      if (client) {
+        client.lastPongAt = Date.now();
+      }
+    });
+
     const isNoisySwiftPmHelperClose = (userAgent: string | undefined, remote: string | undefined) =>
       Boolean(
         userAgent?.toLowerCase().includes("swiftpm-testing-helper") && isLoopbackAddress(remote),

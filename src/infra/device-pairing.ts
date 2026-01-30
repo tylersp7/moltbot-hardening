@@ -66,6 +66,11 @@ type DevicePairingStateFile = {
 };
 
 const PENDING_TTL_MS = 5 * 60 * 1000;
+/**
+ * Maximum number of paired devices. Prevents unbounded growth.
+ * Re-pairing (repair) an existing device doesn't count against this limit.
+ */
+const MAX_PAIRED_DEVICES = 50;
 
 function resolvePaths(baseDir?: string) {
   const root = baseDir ?? resolveStateDir();
@@ -281,6 +286,17 @@ export async function approveDevicePairing(
     if (!pending) return null;
     const now = Date.now();
     const existing = state.pairedByDeviceId[pending.deviceId];
+
+    // Enforce max device limit (repairs don't count against limit)
+    if (!existing) {
+      const pairedCount = Object.keys(state.pairedByDeviceId).length;
+      if (pairedCount >= MAX_PAIRED_DEVICES) {
+        throw new Error(
+          `Maximum paired device limit (${MAX_PAIRED_DEVICES}) reached. ` +
+            `Remove unused devices before pairing new ones.`,
+        );
+      }
+    }
     const roles = mergeRoles(existing?.roles, existing?.role, pending.roles, pending.role);
     const scopes = mergeScopes(existing?.scopes, pending.scopes);
     const tokens = existing?.tokens ? { ...existing.tokens } : {};

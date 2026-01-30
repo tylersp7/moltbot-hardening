@@ -447,24 +447,32 @@ export async function startGatewayServer(
     }, skillsRefreshDelayMs);
   });
 
-  const { tickInterval, healthInterval, dedupeCleanup, mediaCleanup } =
-    startGatewayMaintenanceTimers({
-      broadcast,
-      nodeSendToAllSubscribed,
-      getPresenceVersion,
-      getHealthVersion,
-      refreshGatewayHealthSnapshot,
-      logHealth,
-      logMedia,
-      dedupe,
-      chatAbortControllers,
-      chatRunState,
-      chatRunBuffers,
-      chatDeltaSentAt,
-      removeChatRun,
-      agentRunSeq,
-      nodeSendToSession,
-    });
+  const {
+    tickInterval,
+    healthInterval,
+    dedupeCleanup,
+    mediaCleanup,
+    wsPingInterval,
+    stickerCleanupInterval,
+  } = startGatewayMaintenanceTimers({
+    broadcast,
+    nodeSendToAllSubscribed,
+    getPresenceVersion,
+    getHealthVersion,
+    refreshGatewayHealthSnapshot,
+    logHealth,
+    logMedia,
+    logWs: logWsControl,
+    dedupe,
+    chatAbortControllers,
+    chatRunState,
+    chatRunBuffers,
+    chatDeltaSentAt,
+    removeChatRun,
+    agentRunSeq,
+    nodeSendToSession,
+    wsClients: clients,
+  });
 
   const agentUnsub = onAgentEvent(
     createAgentEventHandler({
@@ -636,6 +644,8 @@ export async function startGatewayServer(
     healthInterval,
     dedupeCleanup,
     mediaCleanup,
+    wsPingInterval,
+    stickerCleanupInterval,
     agentUnsub,
     heartbeatUnsub,
     chatRunState,

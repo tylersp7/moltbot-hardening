@@ -565,12 +565,26 @@ function normalizeProviderQuery(
   return Object.keys(query).length > 0 ? query : undefined;
 }
 
+let warnedDeepgramCompat = false;
+
 function buildDeepgramCompatQuery(options?: {
   detectLanguage?: boolean;
   punctuate?: boolean;
   smartFormat?: boolean;
 }): ProviderQuery | undefined {
   if (!options) return undefined;
+  const hasOldFormat =
+    typeof options.detectLanguage === "boolean" ||
+    typeof options.punctuate === "boolean" ||
+    typeof options.smartFormat === "boolean";
+  if (hasOldFormat && !warnedDeepgramCompat) {
+    warnedDeepgramCompat = true;
+    logVerbose(
+      "Deprecated: tools.media.audio.deepgram is deprecated. " +
+        "Use tools.media.audio.providerOptions.deepgram with snake_case keys instead " +
+        "(detect_language, punctuate, smart_format).",
+    );
+  }
   const query: ProviderQuery = {};
   if (typeof options.detectLanguage === "boolean") query.detect_language = options.detectLanguage;
   if (typeof options.punctuate === "boolean") query.punctuate = options.punctuate;
