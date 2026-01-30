@@ -19,6 +19,7 @@ import {
   browserScreenshotAction,
 } from "../../browser/client-actions.js";
 import crypto from "node:crypto";
+import { isBrowserActionBlocked } from "../../security/hardening.js";
 
 import { resolveBrowserConfig } from "../../browser/config.js";
 import { DEFAULT_AI_SNAPSHOT_MAX_CHARS } from "../../browser/constants.js";
@@ -670,6 +671,16 @@ export function createBrowserTool(opts?: {
           if (!request || typeof request !== "object") {
             throw new Error("request required");
           }
+
+          // Check if action kind is blocked by hardening policy
+          const actionKind = typeof request.kind === "string" ? request.kind : "";
+          if (actionKind && isBrowserActionBlocked(actionKind)) {
+            return jsonResult({
+              ok: false,
+              error: `The '${actionKind}' browser action is disabled in this environment for security. Use specific actions like click, type, or snapshot instead.`,
+            });
+          }
+
           try {
             const result = proxyRequest
               ? await proxyRequest({

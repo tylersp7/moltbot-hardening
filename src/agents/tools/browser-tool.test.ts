@@ -25,6 +25,17 @@ const browserClientMocks = vi.hoisted(() => ({
 }));
 vi.mock("../../browser/client.js", () => browserClientMocks);
 
+const browserActionsMocks = vi.hoisted(() => ({
+  browserAct: vi.fn(async () => ({ ok: true })),
+  browserArmDialog: vi.fn(async () => ({})),
+  browserArmFileChooser: vi.fn(async () => ({})),
+  browserConsoleMessages: vi.fn(async () => ({ messages: [] })),
+  browserNavigate: vi.fn(async () => ({})),
+  browserPdfSave: vi.fn(async () => ({ path: "/tmp/test.pdf" })),
+  browserScreenshotAction: vi.fn(async () => ({ path: "/tmp/test.png" })),
+}));
+vi.mock("../../browser/client-actions.js", () => browserActionsMocks);
+
 const browserConfigMocks = vi.hoisted(() => ({
   resolveBrowserConfig: vi.fn(() => ({
     enabled: true,
@@ -287,5 +298,45 @@ describe("browser tool snapshot labels", () => {
     expect(result?.content).toHaveLength(2);
     expect(result?.content?.[0]).toMatchObject({ type: "text", text: "label text" });
     expect(result?.content?.[1]).toMatchObject({ type: "image" });
+  });
+});
+
+describe("browser tool hardening", () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+    configMocks.loadConfig.mockReturnValue({ browser: {} });
+    nodesUtilsMocks.listNodes.mockResolvedValue([]);
+  });
+
+  it("blocks evaluate action with helpful error", async () => {
+    const tool = createBrowserTool();
+    const result = await tool.execute?.(null, {
+      action: "act",
+      request: { kind: "evaluate", expression: "document.title" },
+    });
+
+    expect(result).toBeDefined();
+    const content = result?.content;
+    expect(content).toHaveLength(1);
+    const text = (content?.[0] as { type: string; text: string })?.text ?? "";
+    const parsed = JSON.parse(text);
+    expect(parsed.ok).toBe(false);
+    expect(parsed.error).toContain("evaluate");
+    expect(parsed.error).toContain("disabled");
+    expect(browserActionsMocks.browserAct).not.toHaveBeenCalled();
+  });
+
+  it("allows non-blocked actions like click", async () => {
+    const tool = createBrowserTool();
+    await tool.execute?.(null, {
+      action: "act",
+      request: { kind: "click", ref: "e1" },
+    });
+
+    expect(browserActionsMocks.browserAct).toHaveBeenCalledWith(
+      undefined,
+      expect.objectContaining({ kind: "click", ref: "e1" }),
+      expect.anything(),
+    );
   });
 });
