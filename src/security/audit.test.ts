@@ -808,6 +808,43 @@ describe("security audit", () => {
     );
   });
 
+  it("correctly checks symlink target permissions instead of symlink itself", async () => {
+    // Skip on Windows - symlinks behave differently there
+    if (isWindows) return;
+
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "moltbot-security-audit-symlink-"));
+    const realStateDir = path.join(tmp, ".moltbot");
+    const symlinkStateDir = path.join(tmp, ".clawdbot");
+
+    // Create the real directory with proper 700 permissions
+    await fs.mkdir(realStateDir, { recursive: true, mode: 0o700 });
+
+    // Create symlink to the real directory (symlinks always appear as 777)
+    await fs.symlink(realStateDir, symlinkStateDir);
+
+    const configPath = path.join(realStateDir, "moltbot.json");
+    await fs.writeFile(configPath, "{}\n", "utf-8");
+    await fs.chmod(configPath, 0o600);
+
+    try {
+      const cfg: MoltbotConfig = {};
+      const res = await runSecurityAudit({
+        config: cfg,
+        includeFilesystem: true,
+        includeChannelSecurity: false,
+        stateDir: symlinkStateDir, // Use the symlink path
+        configPath,
+      });
+
+      // Should NOT flag as world-writable because the target has 700 permissions
+      expect(res.findings.some((f) => f.checkId === "fs.state_dir.perms_world_writable")).toBe(
+        false,
+      );
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("flags group/world-readable config include files", async () => {
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "moltbot-security-audit-"));
     const stateDir = path.join(tmp, "state");
