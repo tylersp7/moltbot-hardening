@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { normalizeOptionalString, readStringValue } from "openclaw/plugin-sdk/text-runtime";
+import { isBrowserActionBlocked } from "../../../src/security/hardening.js";
 import {
   executeActAction,
   executeConsoleAction,
@@ -740,6 +741,13 @@ export function createBrowserTool(opts?: {
           const request = readActRequestParam(params);
           if (!request) {
             throw new Error("request required");
+          }
+          const actionKind = typeof request.kind === "string" ? request.kind : "";
+          if (actionKind && isBrowserActionBlocked(actionKind)) {
+            return jsonResult({
+              ok: false,
+              error: `The '${actionKind}' browser action is disabled in this environment for security. Use specific actions like click, type, or snapshot instead.`,
+            });
           }
           return await executeActAction({
             request,

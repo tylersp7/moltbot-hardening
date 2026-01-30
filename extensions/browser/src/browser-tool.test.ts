@@ -614,6 +614,23 @@ describe("browser tool act compatibility", () => {
       expect.objectContaining({ profile: undefined }),
     );
   });
+
+  it("blocks evaluate actions in hardened mode", async () => {
+    const tool = createBrowserTool();
+    const result = await tool.execute?.("call-1", {
+      action: "act",
+      request: {
+        kind: "evaluate",
+        fn: "() => document.body.innerText",
+      },
+    });
+
+    expect(browserActionsMocks.browserAct).not.toHaveBeenCalled();
+    expect(result?.details).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("'evaluate' browser action is disabled"),
+    });
+  });
 });
 
 describe("browser tool snapshot labels", () => {
