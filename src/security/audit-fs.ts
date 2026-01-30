@@ -38,9 +38,39 @@ export async function safeStat(targetPath: string): Promise<{
 }> {
   try {
     const lst = await fs.lstat(targetPath);
+    const isSymlink = lst.isSymbolicLink();
+
+    // For symlinks, use stat() to get the target's permissions
+    // Symlinks themselves always appear as 777 on POSIX, but what matters
+    // is the target's permissions for security checks
+    if (isSymlink) {
+      try {
+        const st = await fs.stat(targetPath);
+        return {
+          ok: true,
+          isSymlink: true,
+          isDir: st.isDirectory(),
+          mode: typeof st.mode === "number" ? st.mode : null,
+          uid: typeof st.uid === "number" ? st.uid : null,
+          gid: typeof st.gid === "number" ? st.gid : null,
+        };
+      } catch {
+        // Broken symlink - report the symlink itself
+        return {
+          ok: true,
+          isSymlink: true,
+          isDir: false,
+          mode: typeof lst.mode === "number" ? lst.mode : null,
+          uid: typeof lst.uid === "number" ? lst.uid : null,
+          gid: typeof lst.gid === "number" ? lst.gid : null,
+          error: "broken symlink",
+        };
+      }
+    }
+
     return {
       ok: true,
-      isSymlink: lst.isSymbolicLink(),
+      isSymlink: false,
       isDir: lst.isDirectory(),
       mode: typeof lst.mode === "number" ? lst.mode : null,
       uid: typeof lst.uid === "number" ? lst.uid : null,

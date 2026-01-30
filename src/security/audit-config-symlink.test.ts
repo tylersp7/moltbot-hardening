@@ -59,4 +59,32 @@ describe("security audit config symlink findings", () => {
       false,
     );
   });
+
+  it("uses symlink target permissions for state directory checks", async () => {
+    if (isWindows) {
+      return;
+    }
+
+    const tmp = await makeTmpDir("state-dir-symlink");
+    const realStateDir = path.join(tmp, ".openclaw");
+    const symlinkStateDir = path.join(tmp, ".clawdbot");
+    await fs.mkdir(realStateDir, { recursive: true, mode: 0o700 });
+    await fs.symlink(realStateDir, symlinkStateDir);
+
+    const configPath = path.join(realStateDir, "openclaw.json");
+    await fs.writeFile(configPath, "{}\n", "utf-8");
+    await fs.chmod(configPath, 0o600);
+
+    const findings = await collectFilesystemFindings({
+      stateDir: symlinkStateDir,
+      configPath,
+    });
+
+    expect(findings).toEqual(
+      expect.arrayContaining([expect.objectContaining({ checkId: "fs.state_dir.symlink" })]),
+    );
+    expect(findings.some((finding) => finding.checkId === "fs.state_dir.perms_world_writable")).toBe(
+      false,
+    );
+  });
 });
