@@ -16,6 +16,31 @@ import {
   resolveProfileUnusableUntil,
 } from "./usage.js";
 
+type ProfileListCache = Map<
+  string,
+  { configHash: string; configuredOrder: string[] | undefined; explicitProfiles: string[] }
+>;
+
+const profileListCache: ProfileListCache = new Map();
+
+function hashAuthConfig(cfg: OpenClawConfig | undefined): string {
+  if (!cfg?.auth) {
+    return "empty";
+  }
+  try {
+    return JSON.stringify({
+      profiles: cfg.auth.profiles,
+      order: cfg.auth.order,
+    });
+  } catch {
+    return "error";
+  }
+}
+
+export function __resetProfileListCacheForTest(): void {
+  profileListCache.clear();
+}
+
 export type AuthProfileEligibilityReasonCode =
   | AuthCredentialReasonCode
   | "profile_missing"
@@ -80,13 +105,37 @@ export function resolveAuthProfileOrder(params: {
   // next transient failure. See #3604.
   clearExpiredCooldowns(store, now);
   const storedOrder = findNormalizedProviderValue(store.order, providerKey);
-  const configuredOrder = findNormalizedProviderValue(cfg?.auth?.order, providerKey);
+  const configHash = hashAuthConfig(cfg);
+  const cacheKey = providerKey;
+  const cached = profileListCache.get(cacheKey);
+
+  let configuredOrder: string[] | undefined;
+  let explicitProfiles: string[];
+
+  if (cached && cached.configHash === configHash) {
+    configuredOrder = cached.configuredOrder;
+    explicitProfiles = cached.explicitProfiles;
+  } else {
+    configuredOrder = findNormalizedProviderValue(cfg?.auth?.order, providerKey);
+    explicitProfiles = cfg?.auth?.profiles
+      ? Object.entries(cfg.auth.profiles)
+          .filter(([, profile]) => normalizeProviderIdForAuth(profile.provider) === providerAuthKey)
+          .map(([profileId]) => profileId)
+      : [];
+
+    if (profileListCache.size >= 50) {
+      const firstKey = profileListCache.keys().next().value;
+      if (typeof firstKey === "string") {
+        profileListCache.delete(firstKey);
+      }
+    }
+    profileListCache.set(cacheKey, {
+      configHash,
+      configuredOrder,
+      explicitProfiles,
+    });
+  }
   const explicitOrder = storedOrder ?? configuredOrder;
-  const explicitProfiles = cfg?.auth?.profiles
-    ? Object.entries(cfg.auth.profiles)
-        .filter(([, profile]) => normalizeProviderIdForAuth(profile.provider) === providerAuthKey)
-        .map(([profileId]) => profileId)
-    : [];
   const baseOrder =
     explicitOrder ??
     (explicitProfiles.length > 0 ? explicitProfiles : listProfilesForProvider(store, provider));

@@ -1,9 +1,164 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { resolvePreferredOpenClawTmpDir } from "../infra/tmp-openclaw-dir.js";
 import { runExec } from "../process/exec.js";
+import { resolveConfigDir } from "../utils.js";
 
 type Sharp = typeof import("sharp");
+
+// Image optimization disk cache
+// Cache key: hash of input buffer + maxBytes parameter
+// TTL: 1 hour (longer than regular media TTL since optimized images are reusable)
+const IMAGE_CACHE_TTL_MS = 60 * 60 * 1000;
+const IMAGE_CACHE_MAX_ENTRIES = 100;
+
+function resolveImageCacheDir(): string {
+  return path.join(resolveConfigDir(), "cache", "images");
+}
+
+async function ensureImageCacheDir(): Promise<string> {
+  const cacheDir = resolveImageCacheDir();
+  await fs.mkdir(cacheDir, { recursive: true, mode: 0o700 });
+  return cacheDir;
+}
+
+function hashImageCacheKey(buffer: Buffer, maxBytes: number): string {
+  const hash = crypto.createHash("sha256");
+  hash.update(buffer);
+  hash.update(`:${maxBytes}`);
+  return hash.digest("hex").slice(0, 32);
+}
+
+type ImageCacheEntry = {
+  buffer: Buffer;
+  optimizedSize: number;
+  resizeSide: number;
+  compressionLevel: number;
+};
+
+async function getFromImageCache(cacheKey: string): Promise<ImageCacheEntry | null> {
+  try {
+    const cacheDir = resolveImageCacheDir();
+    const metaPath = path.join(cacheDir, `${cacheKey}.json`);
+    const dataPath = path.join(cacheDir, `${cacheKey}.png`);
+
+    const [metaStat, dataStat] = await Promise.all([
+      fs.stat(metaPath).catch(() => null),
+      fs.stat(dataPath).catch(() => null),
+    ]);
+
+    if (!metaStat || !dataStat) return null;
+
+    // Check TTL
+    const now = Date.now();
+    if (now - metaStat.mtimeMs > IMAGE_CACHE_TTL_MS) {
+      // Expired - clean up in background
+      void Promise.all([fs.rm(metaPath).catch(() => {}), fs.rm(dataPath).catch(() => {})]);
+      return null;
+    }
+
+    const [metaContent, buffer] = await Promise.all([
+      fs.readFile(metaPath, "utf-8"),
+      fs.readFile(dataPath),
+    ]);
+
+    const meta = JSON.parse(metaContent) as {
+      optimizedSize: number;
+      resizeSide: number;
+      compressionLevel: number;
+    };
+
+    return {
+      buffer,
+      optimizedSize: meta.optimizedSize,
+      resizeSide: meta.resizeSide,
+      compressionLevel: meta.compressionLevel,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function putToImageCache(cacheKey: string, entry: ImageCacheEntry): Promise<void> {
+  try {
+    const cacheDir = await ensureImageCacheDir();
+    const metaPath = path.join(cacheDir, `${cacheKey}.json`);
+    const dataPath = path.join(cacheDir, `${cacheKey}.png`);
+
+    // Simple LRU: if cache is full, delete oldest entries
+    const entries = await fs.readdir(cacheDir).catch(() => []);
+    const pngFiles = entries.filter((e) => e.endsWith(".png"));
+    if (pngFiles.length >= IMAGE_CACHE_MAX_ENTRIES) {
+      const stats = await Promise.all(
+        pngFiles.map(async (file) => {
+          const full = path.join(cacheDir, file);
+          const stat = await fs.stat(full).catch(() => null);
+          return { file, mtime: stat?.mtimeMs ?? 0 };
+        }),
+      );
+      const sorted = stats.sort((a, b) => a.mtime - b.mtime);
+      // Delete oldest 10%
+      const toDelete = sorted.slice(0, Math.ceil(IMAGE_CACHE_MAX_ENTRIES / 10));
+      await Promise.all(
+        toDelete.map(async ({ file }) => {
+          const base = file.replace(".png", "");
+          await fs.rm(path.join(cacheDir, `${base}.png`)).catch(() => {});
+          await fs.rm(path.join(cacheDir, `${base}.json`)).catch(() => {});
+        }),
+      );
+    }
+
+    const meta = {
+      optimizedSize: entry.optimizedSize,
+      resizeSide: entry.resizeSide,
+      compressionLevel: entry.compressionLevel,
+    };
+
+    await Promise.all([
+      fs.writeFile(metaPath, JSON.stringify(meta), { mode: 0o600 }),
+      fs.writeFile(dataPath, entry.buffer, { mode: 0o600 }),
+    ]);
+  } catch {
+    // Cache write failures are non-fatal
+  }
+}
+
+/**
+ * Clean expired image cache entries.
+ */
+export async function cleanImageCache(): Promise<void> {
+  try {
+    const cacheDir = resolveImageCacheDir();
+    const entries = await fs.readdir(cacheDir).catch(() => []);
+    const now = Date.now();
+
+    await Promise.all(
+      entries.map(async (file) => {
+        const full = path.join(cacheDir, file);
+        const stat = await fs.stat(full).catch(() => null);
+        if (!stat) return;
+        if (now - stat.mtimeMs > IMAGE_CACHE_TTL_MS) {
+          await fs.rm(full).catch(() => {});
+        }
+      }),
+    );
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+/**
+ * Reset image cache for testing.
+ */
+export async function __resetImageCacheForTest(): Promise<void> {
+  try {
+    const cacheDir = resolveImageCacheDir();
+    await fs.rm(cacheDir, { recursive: true }).catch(() => {});
+  } catch {
+    // Ignore
+  }
+}
 
 export type ImageMetadata = {
   width: number;
@@ -609,6 +764,13 @@ export async function optimizeImageToPng(
   resizeSide: number;
   compressionLevel: number;
 }> {
+  // Check disk cache first
+  const cacheKey = hashImageCacheKey(buffer, maxBytes);
+  const cached = await getFromImageCache(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   // Try a grid of sizes/compression levels until under the limit.
   // PNG uses compression levels 0-9 (higher = smaller but slower).
   const sides = [2048, 1536, 1280, 1024, 800];
@@ -634,12 +796,15 @@ export async function optimizeImageToPng(
           smallest = { buffer: out, size, resizeSide: side, compressionLevel };
         }
         if (size <= maxBytes) {
-          return {
+          const result = {
             buffer: out,
             optimizedSize: size,
             resizeSide: side,
             compressionLevel,
           };
+          // Store in cache (non-blocking)
+          void putToImageCache(cacheKey, result);
+          return result;
         }
       } catch {
         // Continue trying other size/compression combinations.
@@ -648,12 +813,15 @@ export async function optimizeImageToPng(
   }
 
   if (smallest) {
-    return {
+    const result = {
       buffer: smallest.buffer,
       optimizedSize: smallest.size,
       resizeSide: smallest.resizeSide,
       compressionLevel: smallest.compressionLevel,
     };
+    // Store in cache (non-blocking)
+    void putToImageCache(cacheKey, result);
+    return result;
   }
 
   throw new Error("Failed to optimize PNG image");
