@@ -1,4 +1,5 @@
 import type { HealthSummary } from "../commands/health.js";
+import { cleanOldMedia } from "../media/store.js";
 import { abortChatRunById, type ChatAbortControllerEntry } from "./chat-abort.js";
 import { setBroadcastHealthUpdate } from "./server/health-state.js";
 import type { ChatRunEntry } from "./server-chat.js";
@@ -10,6 +11,11 @@ import {
 } from "./server-constants.js";
 import type { DedupeEntry } from "./server-shared.js";
 import { formatError } from "./server-utils.js";
+
+// Media cleanup interval: run every 5 minutes
+const MEDIA_CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+// Default media TTL: 10 minutes (more generous than the 2-minute reactive cleanup)
+const MEDIA_CLEANUP_TTL_MS = 10 * 60 * 1000;
 
 export function startGatewayMaintenanceTimers(params: {
   broadcast: (
@@ -37,10 +43,13 @@ export function startGatewayMaintenanceTimers(params: {
   ) => ChatRunEntry | undefined;
   agentRunSeq: Map<string, number>;
   nodeSendToSession: (sessionKey: string, event: string, payload: unknown) => void;
+  logMedia?: { debug: (msg: string) => void; warn: (msg: string) => void };
+  mediaCleanupTtlMs?: number;
 }): {
   tickInterval: ReturnType<typeof setInterval>;
   healthInterval: ReturnType<typeof setInterval>;
   dedupeCleanup: ReturnType<typeof setInterval>;
+  mediaCleanup: ReturnType<typeof setInterval>;
 } {
   setBroadcastHealthUpdate((snap: HealthSummary) => {
     params.broadcast("health", snap, {
@@ -110,5 +119,18 @@ export function startGatewayMaintenanceTimers(params: {
     }
   }, 60_000);
 
-  return { tickInterval, healthInterval, dedupeCleanup };
+  // Media file cleanup
+  const mediaTtl = params.mediaCleanupTtlMs ?? MEDIA_CLEANUP_TTL_MS;
+  const mediaCleanup = setInterval(() => {
+    void cleanOldMedia(mediaTtl).catch((err) => {
+      params.logMedia?.warn(`media cleanup failed: ${formatError(err)}`);
+    });
+  }, MEDIA_CLEANUP_INTERVAL_MS);
+
+  // Run initial media cleanup
+  void cleanOldMedia(mediaTtl).catch((err) => {
+    params.logMedia?.warn(`initial media cleanup failed: ${formatError(err)}`);
+  });
+
+  return { tickInterval, healthInterval, dedupeCleanup, mediaCleanup };
 }
