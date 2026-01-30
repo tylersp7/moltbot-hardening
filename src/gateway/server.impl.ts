@@ -209,6 +209,34 @@ export async function startGatewayServer(
     }
   }
 
+  // Security strict mode: run audit and block on critical findings
+  const { isSecurityStrictMode } = await import("../security/hardening.js");
+  const { runSecurityAudit } = await import("../security/audit.js");
+
+  if (isSecurityStrictMode()) {
+    const auditReport = await runSecurityAudit({
+      config: configSnapshot.config,
+      stateDir: undefined,
+      deep: false,
+    });
+
+    if (auditReport.summary.critical > 0) {
+      log.error(`Security audit failed: ${auditReport.summary.critical} critical finding(s)`);
+      for (const finding of auditReport.findings.filter((f) => f.severity === "critical")) {
+        log.error(`  - ${finding.title}: ${finding.detail}`);
+        if (finding.remediation) {
+          log.error(`    Fix: ${finding.remediation}`);
+        }
+      }
+      log.error(
+        "Gateway refused to start. Fix critical issues or set MOLTBOT_SECURITY_STRICT=0 to override.",
+      );
+      process.exit(1);
+    }
+  } else {
+    log.warn("SECURITY STRICT MODE DISABLED - security audit bypassed");
+  }
+
   const cfgAtStart = loadConfig();
   const diagnosticsEnabled = isDiagnosticsEnabled(cfgAtStart);
   if (diagnosticsEnabled) {
