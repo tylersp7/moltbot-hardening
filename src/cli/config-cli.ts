@@ -1443,4 +1443,53 @@ export function registerConfigCli(program: Command) {
     .action(async (opts) => {
       await runConfigValidate({ json: Boolean(opts.json) });
     });
+
+  cmd
+    .command("generate-token")
+    .description("Generate a new secure gateway token")
+    .option("--print-only", "Print token without saving to config", false)
+    .option("--force", "Replace existing token without confirmation", false)
+    .action(async (opts) => {
+      const { generateSecureToken } = await import("../security/hardening.js");
+      const { confirm } = await import("@clack/prompts");
+
+      const snapshot = await loadValidConfig();
+      const gatewayConfig = (snapshot.config as Record<string, unknown>).gateway as
+        | Record<string, unknown>
+        | undefined;
+      const authConfig = gatewayConfig?.auth as Record<string, unknown> | undefined;
+      const existingToken = authConfig?.token;
+
+      if (existingToken && !opts.force && !opts.printOnly) {
+        const confirmed = await confirm({
+          message: "A gateway token already exists. Replace it?",
+        });
+        if (!confirmed || confirmed === Symbol.for("cancel")) {
+          defaultRuntime.log("Cancelled.");
+          return;
+        }
+      }
+
+      const token = generateSecureToken();
+
+      if (opts.printOnly) {
+        defaultRuntime.log(token);
+        return;
+      }
+
+      const next = snapshot.config as Record<string, unknown>;
+      if (!next.gateway) next.gateway = {};
+      const gateway = next.gateway as Record<string, unknown>;
+      if (!gateway.auth) gateway.auth = {};
+      const auth = gateway.auth as Record<string, unknown>;
+      auth.token = token;
+
+      await writeConfigFile(next);
+
+      defaultRuntime.log(info(`Generated new gateway token:`));
+      defaultRuntime.log(`  ${token}`);
+      defaultRuntime.log(
+        info(`\nToken saved to config. Restart gateway for change to take effect.`),
+      );
+    });
 }
