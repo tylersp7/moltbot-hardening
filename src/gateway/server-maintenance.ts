@@ -1,4 +1,5 @@
 import type { HealthSummary } from "../commands/health.js";
+import { cleanImageCache } from "../media/image-ops.js";
 import { cleanOldMedia } from "../media/store.js";
 import { abortChatRunById, type ChatAbortControllerEntry } from "./chat-abort.js";
 import { setBroadcastHealthUpdate } from "./server/health-state.js";
@@ -119,17 +120,23 @@ export function startGatewayMaintenanceTimers(params: {
     }
   }, 60_000);
 
-  // Media file cleanup
+  // Media file cleanup (includes image optimization cache)
   const mediaTtl = params.mediaCleanupTtlMs ?? MEDIA_CLEANUP_TTL_MS;
   const mediaCleanup = setInterval(() => {
     void cleanOldMedia(mediaTtl).catch((err) => {
       params.logMedia?.warn(`media cleanup failed: ${formatError(err)}`);
+    });
+    void cleanImageCache().catch((err) => {
+      params.logMedia?.warn(`image cache cleanup failed: ${formatError(err)}`);
     });
   }, MEDIA_CLEANUP_INTERVAL_MS);
 
   // Run initial media cleanup
   void cleanOldMedia(mediaTtl).catch((err) => {
     params.logMedia?.warn(`initial media cleanup failed: ${formatError(err)}`);
+  });
+  void cleanImageCache().catch((err) => {
+    params.logMedia?.warn(`initial image cache cleanup failed: ${formatError(err)}`);
   });
 
   return { tickInterval, healthInterval, dedupeCleanup, mediaCleanup };
