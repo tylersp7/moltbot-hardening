@@ -17,6 +17,17 @@ type PluginInstallLogger = {
   warn?: (message: string) => void;
 };
 
+export function formatPluginInstallWarning(pluginId: string, source: string): string {
+  return [
+    ``,
+    `\u26a0\ufe0f  Plugin install: ${pluginId}`,
+    `   Source: ${source}`,
+    ``,
+    `   Plugins run with full system access. Only install plugins you trust.`,
+    ``,
+  ].join("\n");
+}
+
 type PackageManifest = {
   name?: string;
   version?: string;

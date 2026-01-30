@@ -294,9 +294,28 @@ export function registerPluginsCli(program: Command) {
     .description("Install a plugin (path, archive, or npm spec)")
     .argument("<path-or-spec>", "Path (.ts/.js/.zip/.tgz/.tar.gz) or an npm package spec")
     .option("-l, --link", "Link a local path instead of copying", false)
-    .action(async (raw: string, opts: { link?: boolean }) => {
+    .option("-y, --yes", "Skip confirmation prompt", false)
+    .action(async (raw: string, opts: { link?: boolean; yes?: boolean }) => {
       const resolved = resolveUserPath(raw);
       const cfg = loadConfig();
+
+      // Show confirmation prompt unless --yes is passed
+      if (!opts.yes) {
+        const { formatPluginInstallWarning } = await import("../plugins/install.js");
+        const { confirm } = await import("@clack/prompts");
+
+        const source = fs.existsSync(resolved) ? `local: ${raw}` : `npm: ${raw}`;
+        defaultRuntime.log(formatPluginInstallWarning(raw, source));
+
+        const confirmed = await confirm({
+          message: "Continue with installation?",
+        });
+
+        if (!confirmed || confirmed === Symbol.for("cancel")) {
+          defaultRuntime.log("Installation cancelled.");
+          return;
+        }
+      }
 
       if (fs.existsSync(resolved)) {
         if (opts.link) {
