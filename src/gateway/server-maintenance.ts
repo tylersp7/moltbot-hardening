@@ -1,4 +1,5 @@
 import type { HealthSummary } from "../commands/health.js";
+import { cleanImageCache } from "../media/image-ops.js";
 import { cleanOldMedia } from "../media/store.js";
 import { abortChatRunById, type ChatAbortControllerEntry } from "./chat-abort.js";
 import type { ChatRunEntry } from "./server-chat.js";
@@ -166,6 +167,9 @@ export function startGatewayMaintenanceTimers(params: {
       recursive: true,
       pruneEmptyDirs: true,
     })
+      .then(async () => {
+        await cleanImageCache();
+      })
       .catch((err) => {
         params.logHealth.error(`media cleanup failed: ${formatError(err)}`);
       })
