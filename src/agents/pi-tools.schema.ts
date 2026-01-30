@@ -1,6 +1,19 @@
 import type { AnyAgentTool } from "./pi-tools.types.js";
 import { cleanSchemaForGemini } from "./schema/clean-for-gemini.js";
 
+// Cache for normalized tool schemas
+// Key: original tool object, Value: normalized tool
+// Using WeakMap so tools are garbage-collected when no longer referenced
+const normalizedToolCache = new WeakMap<AnyAgentTool, AnyAgentTool>();
+
+/**
+ * Reset cache for testing.
+ */
+export function __resetNormalizedToolCacheForTest(): void {
+  // WeakMap doesn't have a clear() method, but since tests typically
+  // create new tool objects, this isn't needed. Provided for consistency.
+}
+
 function extractEnumValues(schema: unknown): unknown[] | undefined {
   if (!schema || typeof schema !== "object") return undefined;
   const record = schema as Record<string, unknown>;
@@ -47,6 +60,10 @@ function mergePropertySchemas(existing: unknown, incoming: unknown): unknown {
 }
 
 export function normalizeToolParameters(tool: AnyAgentTool): AnyAgentTool {
+  // Check cache first
+  const cached = normalizedToolCache.get(tool);
+  if (cached) return cached;
+
   const schema =
     tool.parameters && typeof tool.parameters === "object"
       ? (tool.parameters as Record<string, unknown>)
@@ -63,10 +80,12 @@ export function normalizeToolParameters(tool: AnyAgentTool): AnyAgentTool {
   // If schema already has type + properties (no top-level anyOf to merge),
   // still clean it for Gemini compatibility
   if ("type" in schema && "properties" in schema && !Array.isArray(schema.anyOf)) {
-    return {
+    const normalized: AnyAgentTool = {
       ...tool,
       parameters: cleanSchemaForGemini(schema),
     };
+    normalizedToolCache.set(tool, normalized);
+    return normalized;
   }
 
   // Some tool schemas (esp. unions) may omit `type` at the top-level. If we see
@@ -77,10 +96,12 @@ export function normalizeToolParameters(tool: AnyAgentTool): AnyAgentTool {
     !Array.isArray(schema.anyOf) &&
     !Array.isArray(schema.oneOf)
   ) {
-    return {
+    const normalized: AnyAgentTool = {
       ...tool,
       parameters: cleanSchemaForGemini({ ...schema, type: "object" }),
     };
+    normalizedToolCache.set(tool, normalized);
+    return normalized;
   }
 
   const variantKey = Array.isArray(schema.anyOf)
@@ -88,7 +109,7 @@ export function normalizeToolParameters(tool: AnyAgentTool): AnyAgentTool {
     : Array.isArray(schema.oneOf)
       ? "oneOf"
       : null;
-  if (!variantKey) return tool;
+  if (!variantKey) return tool; // No normalization needed, return as-is (no cache needed)
   const variants = schema[variantKey] as unknown[];
   const mergedProperties: Record<string, unknown> = {};
   const requiredCounts = new Map<string, number>();
@@ -128,7 +149,7 @@ export function normalizeToolParameters(tool: AnyAgentTool): AnyAgentTool {
         : undefined;
 
   const nextSchema: Record<string, unknown> = { ...schema };
-  return {
+  const normalized: AnyAgentTool = {
     ...tool,
     // Flatten union schemas into a single object schema:
     // - Gemini doesn't allow top-level `type` together with `anyOf`.
@@ -146,6 +167,8 @@ export function normalizeToolParameters(tool: AnyAgentTool): AnyAgentTool {
       additionalProperties: "additionalProperties" in schema ? schema.additionalProperties : true,
     }),
   };
+  normalizedToolCache.set(tool, normalized);
+  return normalized;
 }
 
 export function cleanToolSchemaForGemini(schema: Record<string, unknown>): unknown {

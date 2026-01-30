@@ -4,6 +4,34 @@ import { listProfilesForProvider } from "./profiles.js";
 import type { AuthProfileStore } from "./types.js";
 import { isProfileInCooldown } from "./usage.js";
 
+// Cache for config-derived profile lists per provider
+// Key: provider key, Value: { configHash, configuredOrder, explicitProfiles }
+type ProfileListCache = Map<
+  string,
+  { configHash: string; configuredOrder: string[] | undefined; explicitProfiles: string[] }
+>;
+const profileListCache: ProfileListCache = new Map();
+
+function hashAuthConfig(cfg: MoltbotConfig | undefined): string {
+  if (!cfg?.auth) return "empty";
+  try {
+    // Hash relevant auth config parts
+    return JSON.stringify({
+      profiles: cfg.auth.profiles,
+      order: cfg.auth.order,
+    });
+  } catch {
+    return "error";
+  }
+}
+
+/**
+ * Reset cache for testing.
+ */
+export function __resetProfileListCacheForTest(): void {
+  profileListCache.clear();
+}
+
 function resolveProfileUnusableUntil(stats: {
   cooldownUntil?: number;
   disabledUntil?: number;
@@ -24,6 +52,48 @@ export function resolveAuthProfileOrder(params: {
   const { cfg, store, provider, preferredProfile } = params;
   const providerKey = normalizeProviderId(provider);
   const now = Date.now();
+
+  // Check cache for config-derived lookups
+  const configHash = hashAuthConfig(cfg);
+  const cacheKey = `${providerKey}`;
+  const cached = profileListCache.get(cacheKey);
+
+  let configuredOrder: string[] | undefined;
+  let explicitProfiles: string[];
+
+  if (cached && cached.configHash === configHash && cached.explicitProfiles !== undefined) {
+    // Use cached config-derived values
+    configuredOrder = cached.configuredOrder;
+    explicitProfiles = cached.explicitProfiles;
+  } else {
+    // Compute and cache config-derived lookups
+    configuredOrder = (() => {
+      const order = cfg?.auth?.order;
+      if (!order) return undefined;
+      for (const [key, value] of Object.entries(order)) {
+        if (normalizeProviderId(key) === providerKey) return value;
+      }
+      return undefined;
+    })();
+    explicitProfiles = cfg?.auth?.profiles
+      ? Object.entries(cfg.auth.profiles)
+          .filter(([, profile]) => normalizeProviderId(profile.provider) === providerKey)
+          .map(([profileId]) => profileId)
+      : [];
+
+    // Store in cache (simple LRU: limit to 50 entries)
+    if (profileListCache.size >= 50) {
+      const firstKey = profileListCache.keys().next().value;
+      if (firstKey) profileListCache.delete(firstKey);
+    }
+    profileListCache.set(cacheKey, {
+      configHash,
+      configuredOrder,
+      explicitProfiles,
+    });
+  }
+
+  // Store order is not cached - it comes from the store which changes independently
   const storedOrder = (() => {
     const order = store.order;
     if (!order) return undefined;
@@ -32,20 +102,8 @@ export function resolveAuthProfileOrder(params: {
     }
     return undefined;
   })();
-  const configuredOrder = (() => {
-    const order = cfg?.auth?.order;
-    if (!order) return undefined;
-    for (const [key, value] of Object.entries(order)) {
-      if (normalizeProviderId(key) === providerKey) return value;
-    }
-    return undefined;
-  })();
+
   const explicitOrder = storedOrder ?? configuredOrder;
-  const explicitProfiles = cfg?.auth?.profiles
-    ? Object.entries(cfg.auth.profiles)
-        .filter(([, profile]) => normalizeProviderId(profile.provider) === providerKey)
-        .map(([profileId]) => profileId)
-    : [];
   const baseOrder =
     explicitOrder ??
     (explicitProfiles.length > 0 ? explicitProfiles : listProfilesForProvider(store, providerKey));
