@@ -22,6 +22,10 @@ import {
   writeConfigFile,
 } from "../config/config.js";
 import { formatConfigIssueLines } from "../config/issue-format.js";
+import { startPrometheusMetrics, stopPrometheusMetrics } from "../infra/metrics-prometheus.js";
+import { startQuotaMonitor, stopQuotaMonitor } from "../infra/provider-quota-monitor.js";
+import { autoMigrateLegacyState } from "../infra/state-migrations.js";
+import type { SecurityAuditReport } from "../security/audit.js";
 import { applyPluginAutoEnable } from "../config/plugin-auto-enable.js";
 import { resolveMainSessionKey } from "../config/sessions.js";
 import { clearAgentRunContext, onAgentEvent } from "../infra/agent-events.js";
@@ -197,8 +201,10 @@ function pruneSkippedStartupSecretSurfaces(config: OpenClawConfig): OpenClawConf
 }
 
 const logHealth = log.child("health");
+const logMedia = log.child("media");
 const logCron = log.child("cron");
 const logReload = log.child("reload");
+const logSecurity = log.child("security");
 const logHooks = log.child("hooks");
 const logPlugins = log.child("plugins");
 const logWsControl = log.child("ws");
@@ -527,6 +533,14 @@ export async function startGatewayServer(
 
   let cfgAtStart: OpenClawConfig;
   let startupInternalWriteHash: string | null = null;
+  const migrationResult = await autoMigrateLegacyState({
+    cfg: configSnapshot.config,
+    env: process.env,
+    log,
+  });
+  if (migrationResult.migrated) {
+    log.info("Applied safe state migrations at startup");
+  }
   const startupRuntimeConfig = applyConfigOverrides(configSnapshot.config);
   const authBootstrap = await prepareGatewayStartupConfig({
     configSnapshot,
@@ -573,6 +587,27 @@ export async function startGatewayServer(
   } else {
     log.warn("SECURITY STRICT MODE DISABLED - security audit bypassed");
   }
+
+  // Holder for continuous security audit state (stores last report for comparison)
+  const lastAuditReport: { current: SecurityAuditReport | null } = { current: null };
+
+  // Run initial baseline audit for continuous monitoring (non-blocking)
+  runSecurityAudit({
+    config: cfgAtStart,
+    stateDir: undefined,
+    deep: false,
+  })
+    .then((report) => {
+      lastAuditReport.current = report;
+      if (report.summary.warn > 0 || report.summary.critical > 0) {
+        logSecurity.info(
+          `Baseline audit: ${report.summary.critical} critical, ${report.summary.warn} warnings`,
+        );
+      }
+    })
+    .catch(() => {
+      // Ignore baseline audit failures
+    });
   const diagnosticsEnabled = isDiagnosticsEnabled(cfgAtStart);
   if (diagnosticsEnabled) {
     startDiagnosticHeartbeat(undefined, { getConfig: getRuntimeConfig });
@@ -618,6 +653,13 @@ export async function startGatewayServer(
       log,
     });
   }
+
+  // Always start Prometheus metrics (lightweight, no external deps)
+  startPrometheusMetrics();
+  log.info("Prometheus metrics available at /metrics");
+
+  // Start quota monitor for provider usage alerts (hourly by default)
+  startQuotaMonitor();
   initSubagentRegistry();
   const gatewayPluginConfigAtStart = minimalTestGateway
     ? cfgAtStart
@@ -1741,6 +1783,8 @@ export async function startGatewayServer(
         ctx: { port },
         onError: (err) => log.warn(`gateway_stop hook failed: ${String(err)}`),
       });
+      stopPrometheusMetrics();
+      stopQuotaMonitor();
       if (diagnosticsEnabled) {
         stopDiagnosticHeartbeat();
       }
