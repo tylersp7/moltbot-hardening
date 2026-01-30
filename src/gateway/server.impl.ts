@@ -14,6 +14,10 @@ import {
   writeConfigFile,
 } from "../config/config.js";
 import { isDiagnosticsEnabled } from "../infra/diagnostic-events.js";
+import { startPrometheusMetrics, stopPrometheusMetrics } from "../infra/metrics-prometheus.js";
+import { startQuotaMonitor, stopQuotaMonitor } from "../infra/provider-quota-monitor.js";
+import { autoMigrateLegacyState } from "../infra/state-migrations.js";
+import type { SecurityAuditReport } from "../security/audit.js";
 import { logAcceptedEnvOption } from "../infra/env.js";
 import { applyPluginAutoEnable } from "../config/plugin-auto-enable.js";
 import { clearAgentRunContext, onAgentEvent } from "../infra/agent-events.js";
@@ -82,8 +86,10 @@ const logTailscale = log.child("tailscale");
 const logChannels = log.child("channels");
 const logBrowser = log.child("browser");
 const logHealth = log.child("health");
+const logMedia = log.child("media");
 const logCron = log.child("cron");
 const logReload = log.child("reload");
+const logSecurity = log.child("security");
 const logHooks = log.child("hooks");
 const logPlugins = log.child("plugins");
 const logWsControl = log.child("ws");
@@ -209,6 +215,16 @@ export async function startGatewayServer(
     }
   }
 
+  // Auto-apply safe state migrations (sessions, agent dirs, WhatsApp auth)
+  const migrationResult = await autoMigrateLegacyState({
+    cfg: autoEnable.config,
+    env: process.env,
+    log,
+  });
+  if (migrationResult.migrated) {
+    log.info("Applied safe state migrations at startup");
+  }
+
   // Security strict mode: run audit and block on critical findings
   const { isSecurityStrictMode } = await import("../security/hardening.js");
   const { runSecurityAudit } = await import("../security/audit.js");
@@ -237,11 +253,40 @@ export async function startGatewayServer(
     log.warn("SECURITY STRICT MODE DISABLED - security audit bypassed");
   }
 
+  // Holder for continuous security audit state (stores last report for comparison)
+  const lastAuditReport: { current: SecurityAuditReport | null } = { current: null };
+
+  // Run initial baseline audit for continuous monitoring (non-blocking)
+  runSecurityAudit({
+    config: configSnapshot.config,
+    stateDir: undefined,
+    deep: false,
+  })
+    .then((report) => {
+      lastAuditReport.current = report;
+      if (report.summary.warn > 0 || report.summary.critical > 0) {
+        logSecurity.info(
+          `Baseline audit: ${report.summary.critical} critical, ${report.summary.warn} warnings`,
+        );
+      }
+    })
+    .catch(() => {
+      // Ignore baseline audit failures
+    });
+
   const cfgAtStart = loadConfig();
   const diagnosticsEnabled = isDiagnosticsEnabled(cfgAtStart);
   if (diagnosticsEnabled) {
     startDiagnosticHeartbeat();
   }
+
+  // Always start Prometheus metrics (lightweight, no external deps)
+  startPrometheusMetrics();
+  log.info("Prometheus metrics available at /metrics");
+
+  // Start quota monitor for provider usage alerts (hourly by default)
+  startQuotaMonitor();
+
   setGatewaySigusr1RestartPolicy({ allowExternal: cfgAtStart.commands?.restart === true });
   initSubagentRegistry();
   const defaultAgentId = resolveDefaultAgentId(cfgAtStart);
@@ -402,22 +447,24 @@ export async function startGatewayServer(
     }, skillsRefreshDelayMs);
   });
 
-  const { tickInterval, healthInterval, dedupeCleanup } = startGatewayMaintenanceTimers({
-    broadcast,
-    nodeSendToAllSubscribed,
-    getPresenceVersion,
-    getHealthVersion,
-    refreshGatewayHealthSnapshot,
-    logHealth,
-    dedupe,
-    chatAbortControllers,
-    chatRunState,
-    chatRunBuffers,
-    chatDeltaSentAt,
-    removeChatRun,
-    agentRunSeq,
-    nodeSendToSession,
-  });
+  const { tickInterval, healthInterval, dedupeCleanup, mediaCleanup } =
+    startGatewayMaintenanceTimers({
+      broadcast,
+      nodeSendToAllSubscribed,
+      getPresenceVersion,
+      getHealthVersion,
+      refreshGatewayHealthSnapshot,
+      logHealth,
+      logMedia,
+      dedupe,
+      chatAbortControllers,
+      chatRunState,
+      chatRunBuffers,
+      chatDeltaSentAt,
+      removeChatRun,
+      agentRunSeq,
+      nodeSendToSession,
+    });
 
   const agentUnsub = onAgentEvent(
     createAgentEventHandler({
@@ -557,6 +604,8 @@ export async function startGatewayServer(
     logChannels,
     logCron,
     logReload,
+    logSecurity,
+    lastAuditReport,
   });
 
   const configReloader = startGatewayConfigReloader({
@@ -586,6 +635,7 @@ export async function startGatewayServer(
     tickInterval,
     healthInterval,
     dedupeCleanup,
+    mediaCleanup,
     agentUnsub,
     heartbeatUnsub,
     chatRunState,
@@ -599,6 +649,8 @@ export async function startGatewayServer(
 
   return {
     close: async (opts) => {
+      stopPrometheusMetrics();
+      stopQuotaMonitor();
       if (diagnosticsEnabled) {
         stopDiagnosticHeartbeat();
       }

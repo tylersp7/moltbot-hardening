@@ -1,6 +1,7 @@
 import type { CliDeps } from "../cli/deps.js";
 import type { loadConfig } from "../config/config.js";
 import { startGmailWatcher, stopGmailWatcher } from "../hooks/gmail-watcher.js";
+import { runSecurityAudit, type SecurityAuditReport } from "../security/audit.js";
 import type { HeartbeatRunner } from "../infra/heartbeat-runner.js";
 import { resetDirectoryCache } from "../infra/outbound/target-resolver.js";
 import {
@@ -39,6 +40,8 @@ export function createGatewayReloadHandlers(params: {
   logChannels: { info: (msg: string) => void; error: (msg: string) => void };
   logCron: { error: (msg: string) => void };
   logReload: { info: (msg: string) => void; warn: (msg: string) => void };
+  logSecurity?: { info: (msg: string) => void; warn: (msg: string) => void };
+  lastAuditReport?: { current: SecurityAuditReport | null };
 }) {
   const applyHotReload = async (
     plan: GatewayReloadPlan,
@@ -138,6 +141,44 @@ export function createGatewayReloadHandlers(params: {
     }
 
     params.setState(nextState);
+
+    // Run continuous security audit after config reload
+    if (params.logSecurity && params.lastAuditReport) {
+      try {
+        const newReport = await runSecurityAudit({
+          config: nextConfig,
+          stateDir: undefined,
+          deep: false,
+        });
+        const prevReport = params.lastAuditReport.current;
+        params.lastAuditReport.current = newReport;
+
+        // Find new or escalated findings
+        const prevFindingIds = new Set(prevReport?.findings.map((f) => f.checkId) ?? []);
+        const newFindings = newReport.findings.filter(
+          (f) =>
+            (f.severity === "warn" || f.severity === "critical") && !prevFindingIds.has(f.checkId),
+        );
+
+        if (newFindings.length > 0) {
+          const criticalCount = newFindings.filter((f) => f.severity === "critical").length;
+          const warnCount = newFindings.filter((f) => f.severity === "warn").length;
+          const summary = [
+            criticalCount > 0 ? `${criticalCount} critical` : null,
+            warnCount > 0 ? `${warnCount} warning` : null,
+          ]
+            .filter(Boolean)
+            .join(", ");
+          params.logSecurity.warn(`Security audit after config reload: ${summary}`);
+          for (const finding of newFindings) {
+            const level = finding.severity === "critical" ? "CRITICAL" : "WARNING";
+            params.logSecurity.warn(`  [${level}] ${finding.title}: ${finding.detail}`);
+          }
+        }
+      } catch (err) {
+        params.logSecurity.warn(`Security audit failed after config reload: ${String(err)}`);
+      }
+    }
   };
 
   const requestGatewayRestart = (
