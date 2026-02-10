@@ -3,6 +3,20 @@ import { normalizeChatType } from "../channels/chat-type.js";
 import { resolveSenderLabel, type SenderLabelParams } from "../channels/sender-label.js";
 import type { MoltbotConfig } from "../config/config.js";
 
+/**
+ * Sanitize a user-controlled string before embedding it in an envelope header.
+ * Strips newlines, replaces brackets with parentheses, and collapses whitespace
+ * to prevent prompt injection / identity spoofing via envelope fields.
+ */
+export function sanitizeEnvelopeHeaderPart(value: string): string {
+  return value
+    .replace(/[\n\r]/g, " ")
+    .replace(/\[/g, "(")
+    .replace(/\]/g, ")")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export type AgentEnvelopeParams = {
   channel: string;
   from?: string;
@@ -168,13 +182,13 @@ export function formatAgentEnvelope(params: AgentEnvelopeParams): string {
         )
       : undefined;
   if (params.from?.trim()) {
-    const from = params.from.trim();
+    const from = sanitizeEnvelopeHeaderPart(params.from);
     parts.push(elapsed ? `${from} +${elapsed}` : from);
   } else if (elapsed) {
     parts.push(`+${elapsed}`);
   }
-  if (params.host?.trim()) parts.push(params.host.trim());
-  if (params.ip?.trim()) parts.push(params.ip.trim());
+  if (params.host?.trim()) parts.push(sanitizeEnvelopeHeaderPart(params.host));
+  if (params.ip?.trim()) parts.push(sanitizeEnvelopeHeaderPart(params.ip));
   const ts = formatTimestamp(params.timestamp, resolved);
   if (ts) parts.push(ts);
   const header = `[${parts.join(" ")}]`;
@@ -216,13 +230,19 @@ export function formatInboundFromLabel(params: {
 }): string {
   // Keep envelope headers compact: group labels include id, DMs only add id when it differs.
   if (params.isGroup) {
-    const label = params.groupLabel?.trim() || params.groupFallback || "Group";
-    const id = params.groupId?.trim();
+    const label = sanitizeEnvelopeHeaderPart(
+      params.groupLabel?.trim() || params.groupFallback || "Group",
+    );
+    const id = params.groupId?.trim()
+      ? sanitizeEnvelopeHeaderPart(params.groupId.trim())
+      : undefined;
     return id ? `${label} id:${id}` : label;
   }
 
-  const directLabel = params.directLabel.trim();
-  const directId = params.directId?.trim();
+  const directLabel = sanitizeEnvelopeHeaderPart(params.directLabel.trim());
+  const directId = params.directId?.trim()
+    ? sanitizeEnvelopeHeaderPart(params.directId.trim())
+    : undefined;
   if (!directId || directId === directLabel) return directLabel;
   return `${directLabel} id:${directId}`;
 }

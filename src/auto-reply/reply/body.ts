@@ -39,7 +39,10 @@ export async function applySessionHints(params: {
     }
   }
 
-  const messageIdHint = params.messageId?.trim() ? `[message_id: ${params.messageId.trim()}]` : "";
+  const rawMessageId = params.messageId?.trim() ?? "";
+  // Strip brackets from user-provided message IDs to prevent envelope injection.
+  const safeMessageId = rawMessageId.replace(/[[\]\n\r]/g, "");
+  const messageIdHint = safeMessageId ? `[message_id: ${safeMessageId}]` : "";
   if (messageIdHint) {
     prefixedBodyBase = `${prefixedBodyBase}\n${messageIdHint}`;
   }

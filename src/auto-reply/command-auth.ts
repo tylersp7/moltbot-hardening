@@ -106,6 +106,23 @@ function resolveSenderCandidates(params: {
   return normalized;
 }
 
+/**
+ * Resolve the global `commands.allowFrom` list. Returns normalized strings.
+ * An empty array or a list containing "*" means all senders are allowed.
+ */
+export function resolveCommandsAllowFromList(cfg: MoltbotConfig): string[] {
+  const raw = cfg.commands?.allowFrom;
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  return raw.map((entry) => String(entry).trim()).filter(Boolean);
+}
+
+function isCommandsAllowFromAuthorized(cfg: MoltbotConfig, senderCandidates: string[]): boolean {
+  const list = resolveCommandsAllowFromList(cfg);
+  if (list.length === 0) return true; // not configured → allow all
+  if (list.some((entry) => entry === "*")) return true;
+  return senderCandidates.some((candidate) => list.includes(candidate));
+}
+
 export function resolveCommandAuthorization(params: {
   ctx: MsgContext;
   cfg: MoltbotConfig;
@@ -156,7 +173,10 @@ export function resolveCommandAuthorization(params: {
 
   const enforceOwner = Boolean(dock?.commands?.enforceOwnerForCommands);
   const isOwner = !enforceOwner || allowAll || ownerList.length === 0 || Boolean(matchedSender);
-  const isAuthorizedSender = commandAuthorized && isOwner;
+
+  // Check global commands.allowFrom list (channel-agnostic sender restriction).
+  const commandsAllowFromOk = isCommandsAllowFromAuthorized(cfg, senderCandidates);
+  const isAuthorizedSender = commandAuthorized && isOwner && commandsAllowFromOk;
 
   return {
     providerId,

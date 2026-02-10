@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MoltbotConfig } from "../config/config.js";
 import { setActivePluginRegistry } from "../plugins/runtime.js";
 import { createTestRegistry } from "../test-utils/channel-plugins.js";
-import { resolveCommandAuthorization } from "./command-auth.js";
+import { resolveCommandAuthorization, resolveCommandsAllowFromList } from "./command-auth.js";
 import { hasControlCommand, hasInlineCommandTokens } from "./command-detection.js";
 import { listChatCommands } from "./commands-registry.js";
 import { parseActivationCommand } from "./group-activation.js";
@@ -222,5 +222,73 @@ describe("control command parsing", () => {
         botUsername: "moltbot",
       }),
     ).toBe(true);
+  });
+});
+
+describe("resolveCommandsAllowFromList", () => {
+  it("returns empty array when not configured", () => {
+    expect(resolveCommandsAllowFromList({})).toEqual([]);
+    expect(resolveCommandsAllowFromList({ commands: {} })).toEqual([]);
+  });
+
+  it("returns normalized list", () => {
+    const cfg = { commands: { allowFrom: ["+1234", "user42", 999] } } as MoltbotConfig;
+    expect(resolveCommandsAllowFromList(cfg)).toEqual(["+1234", "user42", "999"]);
+  });
+});
+
+describe("commands.allowFrom authorization", () => {
+  it("allows commands when allowFrom is not configured", () => {
+    const cfg = {} as MoltbotConfig;
+    const ctx = {
+      Provider: "signal",
+      From: "signal:+5551234",
+      SenderId: "+5551234",
+      CommandAuthorized: true,
+    } as MsgContext;
+    const result = resolveCommandAuthorization({ ctx, cfg, commandAuthorized: true });
+    expect(result.isAuthorizedSender).toBe(true);
+  });
+
+  it("allows commands when sender is in allowFrom", () => {
+    const cfg = {
+      commands: { allowFrom: ["+5551234"] },
+    } as MoltbotConfig;
+    const ctx = {
+      Provider: "signal",
+      From: "signal:+5551234",
+      SenderId: "+5551234",
+      CommandAuthorized: true,
+    } as MsgContext;
+    const result = resolveCommandAuthorization({ ctx, cfg, commandAuthorized: true });
+    expect(result.isAuthorizedSender).toBe(true);
+  });
+
+  it("blocks commands when sender is not in allowFrom", () => {
+    const cfg = {
+      commands: { allowFrom: ["+5559999"] },
+    } as MoltbotConfig;
+    const ctx = {
+      Provider: "signal",
+      From: "signal:+5551234",
+      SenderId: "+5551234",
+      CommandAuthorized: true,
+    } as MsgContext;
+    const result = resolveCommandAuthorization({ ctx, cfg, commandAuthorized: true });
+    expect(result.isAuthorizedSender).toBe(false);
+  });
+
+  it("allows all when allowFrom contains wildcard", () => {
+    const cfg = {
+      commands: { allowFrom: ["*"] },
+    } as MoltbotConfig;
+    const ctx = {
+      Provider: "signal",
+      From: "signal:+5551234",
+      SenderId: "+5551234",
+      CommandAuthorized: true,
+    } as MsgContext;
+    const result = resolveCommandAuthorization({ ctx, cfg, commandAuthorized: true });
+    expect(result.isAuthorizedSender).toBe(true);
   });
 });

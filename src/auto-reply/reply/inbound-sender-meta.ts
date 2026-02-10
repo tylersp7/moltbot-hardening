@@ -1,6 +1,7 @@
 import type { MsgContext } from "../templating.js";
 import { normalizeChatType } from "../../channels/chat-type.js";
 import { listSenderLabelCandidates, resolveSenderLabel } from "../../channels/sender-label.js";
+import { sanitizeEnvelopeHeaderPart } from "../envelope.js";
 
 export function formatInboundBodyWithSenderMeta(params: { body: string; ctx: MsgContext }): string {
   const body = params.body;
@@ -18,7 +19,7 @@ export function formatInboundBodyWithSenderMeta(params: { body: string; ctx: Msg
   });
   if (!senderLabel) return body;
 
-  return `${body}\n[from: ${senderLabel}]`;
+  return `${body}\n[from: ${sanitizeEnvelopeHeaderPart(senderLabel)}]`;
 }
 
 function hasSenderMetaLine(body: string, ctx: MsgContext): boolean {

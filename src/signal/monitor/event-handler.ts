@@ -13,13 +13,17 @@ import { dispatchInboundMessage } from "../../auto-reply/dispatch.js";
 import {
   buildPendingHistoryContextFromMap,
   clearHistoryEntriesIfEnabled,
+  recordPendingHistoryEntryIfEnabled,
 } from "../../auto-reply/reply/history.js";
 import { finalizeInboundContext } from "../../auto-reply/reply/inbound-context.js";
+import { buildMentionRegexes, matchesMentionPatterns } from "../../auto-reply/reply/mentions.js";
 import { createReplyDispatcherWithTyping } from "../../auto-reply/reply/reply-dispatcher.js";
 import { logInboundDrop, logTypingFailure } from "../../channels/logging.js";
+import { resolveMentionGatingWithBypass } from "../../channels/mention-gating.js";
 import { createReplyPrefixContext } from "../../channels/reply-prefix.js";
 import { recordInboundSession } from "../../channels/session.js";
 import { createTypingCallbacks } from "../../channels/typing.js";
+import { resolveChannelGroupRequireMention } from "../../config/group-policy.js";
 import { readSessionUpdatedAt, resolveStorePath } from "../../config/sessions.js";
 import { danger, logVerbose, shouldLogVerbose } from "../../globals.js";
 import { enqueueSystemEvent } from "../../infra/system-events.js";
@@ -464,6 +468,51 @@ export function createSignalEventHandler(deps: SignalEventHandlerDeps) {
         target: senderDisplay,
       });
       return;
+    }
+
+    // Mention gating for group messages (matches Telegram/Discord/Slack behavior).
+    if (isGroup) {
+      const route = resolveAgentRoute({
+        cfg: deps.cfg,
+        channel: "signal",
+        accountId: deps.accountId,
+        peer: { kind: "group", id: groupId ?? "unknown" },
+      });
+      const requireMention = resolveChannelGroupRequireMention({
+        cfg: deps.cfg,
+        channel: "signal",
+        groupId,
+        accountId: deps.accountId,
+      });
+      const mentionRegexes = buildMentionRegexes(deps.cfg, route.agentId);
+      const canDetectMention = mentionRegexes.length > 0;
+      const wasMentioned = matchesMentionPatterns(messageText, mentionRegexes);
+      const mentionGate = resolveMentionGatingWithBypass({
+        isGroup: true,
+        requireMention,
+        canDetectMention,
+        wasMentioned,
+        allowTextCommands: true,
+        hasControlCommand: hasControlCommandInMessage,
+        commandAuthorized,
+      });
+      if (requireMention && canDetectMention && mentionGate.shouldSkip) {
+        const historyKey = groupId ?? "unknown";
+        recordPendingHistoryEntryIfEnabled({
+          historyMap: deps.groupHistories,
+          historyKey,
+          limit: deps.historyLimit,
+          entry: {
+            sender: envelope.sourceName ?? senderDisplay,
+            body: messageText,
+            timestamp: envelope.timestamp ?? undefined,
+            messageId:
+              typeof envelope.timestamp === "number" ? String(envelope.timestamp) : undefined,
+          },
+        });
+        logVerbose(`signal: skipping group message (no mention) from ${senderDisplay}`);
+        return;
+      }
     }
 
     let mediaPath: string | undefined;

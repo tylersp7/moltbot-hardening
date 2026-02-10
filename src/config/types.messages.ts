@@ -88,6 +88,9 @@ export type MessagesConfig = {
 
 export type NativeCommandsSetting = boolean | "auto";
 
+/** An identifier (phone, username, UUID) or "*" wildcard. */
+export type CommandAllowFrom = string | number;
+
 export type CommandsConfig = {
   /** Enable native command registration when supported (default: "auto"). */
   native?: NativeCommandsSetting;
@@ -107,6 +110,8 @@ export type CommandsConfig = {
   restart?: boolean;
   /** Enforce access-group allowlists/policies for commands (default: true). */
   useAccessGroups?: boolean;
+  /** Restrict slash-command access to these senders (channel-agnostic). Empty or "*" = allow all. */
+  allowFrom?: CommandAllowFrom[];
 };
 
 export type ProviderCommandsConfig = {

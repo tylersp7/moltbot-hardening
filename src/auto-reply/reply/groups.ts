@@ -3,6 +3,7 @@ import { getChannelPlugin, normalizeChannelId } from "../../channels/plugins/ind
 import type { MoltbotConfig } from "../../config/config.js";
 import type { GroupKeyResolution, SessionEntry } from "../../config/sessions.js";
 import { isInternalMessageChannel } from "../../utils/message-channel.js";
+import { sanitizeEnvelopeHeaderPart } from "../envelope.js";
 import { normalizeGroupActivation } from "../group-activation.js";
 import type { TemplateContext } from "../templating.js";
 
@@ -73,10 +74,12 @@ export function buildGroupIntro(params: {
     if (providerId) return getChannelPlugin(providerId)?.meta.label ?? providerId;
     return `${providerKey.at(0)?.toUpperCase() ?? ""}${providerKey.slice(1)}`;
   })();
-  const subjectLine = subject
-    ? `You are replying inside the ${providerLabel} group "${subject}".`
+  const safeSubject = subject ? sanitizeEnvelopeHeaderPart(subject) : undefined;
+  const safeMembers = members ? sanitizeEnvelopeHeaderPart(members) : undefined;
+  const subjectLine = safeSubject
+    ? `You are replying inside the ${providerLabel} group "${safeSubject}".`
     : `You are replying inside a ${providerLabel} group chat.`;
-  const membersLine = members ? `Group members: ${members}.` : undefined;
+  const membersLine = safeMembers ? `Group members: ${safeMembers}.` : undefined;
   const activationLine =
     activation === "always"
       ? "Activation: always-on (you receive every group message)."

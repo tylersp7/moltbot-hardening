@@ -469,7 +469,7 @@ export async function monitorDiscordProvider(opts: MonitorDiscordOpts = {}) {
     [
       new GatewayPlugin({
         reconnect: {
-          maxAttempts: Number.POSITIVE_INFINITY,
+          maxAttempts: 50,
         },
         intents: resolveDiscordGatewayIntents(discordCfg.intents),
         autoInteractions: true,
@@ -562,6 +562,14 @@ export async function monitorDiscordProvider(opts: MonitorDiscordOpts = {}) {
     emitter: gatewayEmitter,
     runtime,
   });
+  // Warn when gateway reconnect attempts are exhausted.
+  gatewayEmitter?.on("error", (err: unknown) => {
+    const msg = String(err);
+    if (msg.includes("maxAttempts") || msg.includes("max attempts")) {
+      runtime.error?.(danger("discord: gateway reconnect attempts exhausted (50) — giving up"));
+    }
+  });
+
   const abortSignal = opts.abortSignal;
   const onAbort = () => {
     if (!gateway) return;

@@ -954,8 +954,9 @@ Notes:
 - `commands.debug: true` enables `/debug` (runtime-only overrides).
 - `commands.restart: true` enables `/restart` and the gateway tool restart action.
 - `commands.useAccessGroups: false` allows commands to bypass access-group allowlists/policies.
+- `commands.allowFrom` restricts slash-command access to the listed sender IDs (phone numbers, usernames, UUIDs). This is channel-agnostic and applies uniformly across all providers. An empty list or `["*"]` allows all senders (default).
 - Slash commands and directives are only honored for **authorized senders**. Authorization is derived from
-  channel allowlists/pairing plus `commands.useAccessGroups`.
+  channel allowlists/pairing plus `commands.useAccessGroups` and `commands.allowFrom`.
 
 ### `web` (WhatsApp web channel runtime)
 

@@ -369,6 +369,7 @@ const ERROR_PATTERNS = {
     /\b402\b/,
     "payment required",
     "insufficient credits",
+    "insufficient balance",
     "credit balance",
     "plans & billing",
   ],
@@ -420,16 +421,7 @@ export function isTimeoutErrorMessage(raw: string): boolean {
 }
 
 export function isBillingErrorMessage(raw: string): boolean {
-  const value = raw.toLowerCase();
-  if (!value) return false;
-  if (matchesErrorPatterns(value, ERROR_PATTERNS.billing)) return true;
-  return (
-    value.includes("billing") &&
-    (value.includes("upgrade") ||
-      value.includes("credits") ||
-      value.includes("payment") ||
-      value.includes("plan"))
-  );
+  return matchesErrorPatterns(raw, ERROR_PATTERNS.billing);
 }
 
 export function isBillingAssistantError(msg: AssistantMessage | undefined): boolean {
