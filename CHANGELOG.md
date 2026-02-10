@@ -14,6 +14,10 @@ Status: beta.
 - Memory Search: allow extra paths for memory indexing. (#3600) Thanks @kira-ariaki.
 
 ### Changes
+- Commands: add `commands.allowFrom` config to restrict slash-command access to specific senders (channel-agnostic).
+- Signal: add mention gating for group messages (matches Telegram/Discord/Slack behavior).
+- Refactor: consolidate 5 duplicate `fetchWithTimeout` implementations into `src/utils/fetch-timeout.ts`.
+- Memory Search: default batch embedding mode to off (`batch.enabled: false`) to reduce latency for typical users.
 - Providers: add Venice AI integration; update Moonshot Kimi references to kimi-k2.5; update MiniMax API endpoint/format. (#2762, #3064)
 - Providers: add Xiaomi MiMo (mimo-v2-flash) support and onboarding flow. (#3454) Thanks @WqyJh.
 - Telegram: quote replies, edit-message action, silent sends, sticker support + vision caching, linkPreview toggle, plugin sendPayload support. (#2900, #2394, #2382, #2548, #1700, #1917)
@@ -40,6 +44,9 @@ Status: beta.
 - **BREAKING:** Gateway auth mode "none" is removed; gateway now requires token/password (Tailscale Serve identity still allowed).
 
 ### Fixes
+- Security: sanitize user-controlled envelope header fields (sender names, group subjects, message IDs) to prevent prompt injection via bracket spoofing.
+- Security: fix Telegram billing error false positive — `isBillingErrorMessage()` no longer matches normal conversation text containing "billing" + "plan"/"credits".
+- Discord: cap gateway reconnect attempts to 50 (was infinite); log warning when exhausted.
 - Security: harden SSH tunnel target parsing to prevent option injection/DoS. (#4001) Thanks @YLChen-007.
 - Security: prevent PATH injection in exec sandbox; harden file serving; pin DNS in URL fetches; verify Twilio webhooks; fix LINE webhook timing-attack edge case; validate Tailscale Serve identity; flag loopback Control UI with auth disabled as critical. (#1616, #1795)
 - Gateway: prevent crashes on transient network errors, suppress AbortError/unhandled rejections, sanitize error responses, clean session locks on exit, and harden reverse proxy handling for unauthenticated proxied connects. (#2980, #2451, #2483, #1795)
