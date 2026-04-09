@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import JSON5 from "json5";
 import type { OpenClawConfig } from "../config/config.js";
-import { readConfigFileSnapshot, replaceConfigFile } from "../config/config.js";
+import { readConfigFileSnapshot, replaceConfigFile, writeConfigFile } from "../config/config.js";
 import { formatConfigIssueLines, normalizeConfigIssues } from "../config/issue-format.js";
 import { CONFIG_PATH } from "../config/paths.js";
 import { isBlockedObjectKey } from "../config/prototype-keys.js";
@@ -1478,9 +1478,13 @@ export function registerConfigCli(program: Command) {
       }
 
       const next = snapshot.config as Record<string, unknown>;
-      if (!next.gateway) next.gateway = {};
+      if (!next.gateway) {
+        next.gateway = {};
+      }
       const gateway = next.gateway as Record<string, unknown>;
-      if (!gateway.auth) gateway.auth = {};
+      if (!gateway.auth) {
+        gateway.auth = {};
+      }
       const auth = gateway.auth as Record<string, unknown>;
       auth.token = token;
 

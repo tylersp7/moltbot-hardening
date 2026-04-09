@@ -150,7 +150,9 @@ export class ToolExecutionTracker {
   getSuccessRate(toolName: string): number {
     const normalizedTool = this.normalizeName(toolName);
     const metrics = this.metrics.get(normalizedTool);
-    if (!metrics || metrics.totalExecutions === 0) return 1.0;
+    if (!metrics || metrics.totalExecutions === 0) {
+      return 1.0;
+    }
     return metrics.successCount / metrics.totalExecutions;
   }
 
@@ -160,7 +162,9 @@ export class ToolExecutionTracker {
   isToolInFailureState(toolName: string): boolean {
     const normalizedTool = this.normalizeName(toolName);
     const metrics = this.metrics.get(normalizedTool);
-    if (!metrics) return false;
+    if (!metrics) {
+      return false;
+    }
     return metrics.consecutiveFailures >= this.config.maxConsecutiveFailures;
   }
 
@@ -170,7 +174,9 @@ export class ToolExecutionTracker {
   getMostCommonError(toolName: string): string | null {
     const normalizedTool = this.normalizeName(toolName);
     const metrics = this.metrics.get(normalizedTool);
-    if (!metrics || metrics.errorTypes.size === 0) return null;
+    if (!metrics || metrics.errorTypes.size === 0) {
+      return null;
+    }
 
     let maxCount = 0;
     let mostCommon: string | null = null;
@@ -189,7 +195,9 @@ export class ToolExecutionTracker {
   getToolMetrics(toolName: string): ToolExecutionMetrics | null {
     const normalizedTool = this.normalizeName(toolName);
     const metrics = this.metrics.get(normalizedTool);
-    if (!metrics) return null;
+    if (!metrics) {
+      return null;
+    }
     // Return a copy to prevent external mutation
     return {
       ...metrics,
@@ -204,7 +212,9 @@ export class ToolExecutionTracker {
   getReliabilityScore(toolName: string): number {
     const normalizedTool = this.normalizeName(toolName);
     const metrics = this.metrics.get(normalizedTool);
-    if (!metrics || metrics.totalExecutions === 0) return 1.0;
+    if (!metrics || metrics.totalExecutions === 0) {
+      return 1.0;
+    }
 
     const successRate = metrics.successCount / metrics.totalExecutions;
 
@@ -226,7 +236,7 @@ export class ToolExecutionTracker {
    * Rank tools by reliability.
    */
   rankToolsByReliability(toolNames: string[]): string[] {
-    return [...toolNames].sort((a, b) => {
+    return [...toolNames].toSorted((a, b) => {
       return this.getReliabilityScore(b) - this.getReliabilityScore(a);
     });
   }
@@ -354,12 +364,24 @@ export class ToolExecutionTracker {
   private normalizeErrorType(errorType: string): string {
     // Normalize common error patterns
     const lower = errorType.toLowerCase().trim();
-    if (lower.includes("timeout")) return "timeout";
-    if (lower.includes("not found") || lower.includes("notfound")) return "not_found";
-    if (lower.includes("permission") || lower.includes("denied")) return "permission_denied";
-    if (lower.includes("validation") || lower.includes("invalid")) return "validation_error";
-    if (lower.includes("network") || lower.includes("connection")) return "network_error";
-    if (lower.includes("rate limit") || lower.includes("rate_limit")) return "rate_limit";
+    if (lower.includes("timeout")) {
+      return "timeout";
+    }
+    if (lower.includes("not found") || lower.includes("notfound")) {
+      return "not_found";
+    }
+    if (lower.includes("permission") || lower.includes("denied")) {
+      return "permission_denied";
+    }
+    if (lower.includes("validation") || lower.includes("invalid")) {
+      return "validation_error";
+    }
+    if (lower.includes("network") || lower.includes("connection")) {
+      return "network_error";
+    }
+    if (lower.includes("rate limit") || lower.includes("rate_limit")) {
+      return "rate_limit";
+    }
     return lower.slice(0, 50) || "unknown"; // Truncate long error types
   }
 
@@ -407,13 +429,24 @@ export function resetToolExecutionTracker(): void {
  */
 export function classifyToolError(errorMessage: string): string {
   const lower = errorMessage.toLowerCase();
-  if (lower.includes("timeout") || lower.includes("timed out")) return "timeout";
-  if (lower.includes("not found") || lower.includes("no such file")) return "not_found";
-  if (lower.includes("permission denied") || lower.includes("access denied"))
+  if (lower.includes("timeout") || lower.includes("timed out")) {
+    return "timeout";
+  }
+  if (lower.includes("not found") || lower.includes("no such file")) {
+    return "not_found";
+  }
+  if (lower.includes("permission denied") || lower.includes("access denied")) {
     return "permission_denied";
-  if (lower.includes("invalid") || lower.includes("validation")) return "validation_error";
-  if (lower.includes("network") || lower.includes("econnrefused")) return "network_error";
-  if (lower.includes("rate limit") || lower.includes("too many requests")) return "rate_limit";
+  }
+  if (lower.includes("invalid") || lower.includes("validation")) {
+    return "validation_error";
+  }
+  if (lower.includes("network") || lower.includes("econnrefused")) {
+    return "network_error";
+  }
+  if (lower.includes("rate limit") || lower.includes("too many requests")) {
+    return "rate_limit";
+  }
   return "unknown";
 }
 

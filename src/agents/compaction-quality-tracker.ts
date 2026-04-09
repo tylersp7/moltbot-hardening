@@ -132,9 +132,11 @@ export class CompactionQualityTracker {
   /**
    * Get compression ratio for an event.
    * Returns the ratio of tokens after to tokens before (lower is better compression).
-   */
+  */
   getCompressionRatio(event: CompactionEvent): number {
-    if (event.tokensBefore === 0) return 1.0;
+    if (event.tokensBefore === 0) {
+      return 1.0;
+    }
     return event.tokensAfter / event.tokensBefore;
   }
 

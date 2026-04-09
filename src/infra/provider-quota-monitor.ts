@@ -49,8 +49,12 @@ export function resolveQuotaLevel(
   warnThreshold = DEFAULT_WARN_THRESHOLD,
   criticalThreshold = DEFAULT_CRITICAL_THRESHOLD,
 ): QuotaLevel {
-  if (usedPercent >= criticalThreshold) return "critical";
-  if (usedPercent >= warnThreshold) return "warn";
+  if (usedPercent >= criticalThreshold) {
+    return "critical";
+  }
+  if (usedPercent >= warnThreshold) {
+    return "warn";
+  }
   return "ok";
 }
 
@@ -58,17 +62,25 @@ export function resolveQuotaLevel(
  * Format remaining time until reset.
  */
 export function formatResetTime(resetAt?: number, now?: number): string | null {
-  if (!resetAt) return null;
+  if (!resetAt) {
+    return null;
+  }
   const base = now ?? Date.now();
   const diffMs = resetAt - base;
-  if (diffMs <= 0) return "now";
+  if (diffMs <= 0) {
+    return "now";
+  }
 
   const diffMins = Math.floor(diffMs / 60000);
-  if (diffMins < 60) return `${diffMins}m`;
+  if (diffMins < 60) {
+    return `${diffMins}m`;
+  }
 
   const hours = Math.floor(diffMins / 60);
   const mins = diffMins % 60;
-  if (hours < 24) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  if (hours < 24) {
+    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  }
 
   const days = Math.floor(hours / 24);
   return `${days}d ${hours % 24}h`;
@@ -226,7 +238,9 @@ export function startQuotaMonitor(opts?: QuotaMonitorConfig): QuotaMonitor {
   };
 
   const scheduleNext = () => {
-    if (stopped) return;
+    if (stopped) {
+      return;
+    }
     timer = setTimeout(async () => {
       await checkNow();
       scheduleNext();
@@ -293,7 +307,9 @@ export function formatQuotaAlerts(
   alerts: QuotaAlert[],
   opts?: { now?: number; includeReset?: boolean },
 ): string[] {
-  if (alerts.length === 0) return [];
+  if (alerts.length === 0) {
+    return [];
+  }
 
   const lines: string[] = [];
   for (const alert of alerts) {

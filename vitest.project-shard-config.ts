@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import { resolveVitestProjectConfigs } from "./vitest.project-config-loader.ts";
 import { sharedVitestConfig } from "./vitest.shared.config.ts";
 
 export function createProjectShardVitestConfig(projects: readonly string[]) {
@@ -11,7 +12,7 @@ export function createProjectShardVitestConfig(projects: readonly string[]) {
     test: {
       ...sharedVitestConfig.test,
       runner: "./test/non-isolated-runner.ts",
-      projects: [...projects],
+      projects: resolveVitestProjectConfigs(projects),
     },
   });
 }

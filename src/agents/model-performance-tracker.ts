@@ -140,12 +140,16 @@ export class ModelPerformanceTracker {
    */
   getSuccessRate(modelId: string, queryType: QueryType): number {
     const record = this.records.get(modelId);
-    if (!record) return 1.0;
+    if (!record) {
+      return 1.0;
+    }
 
     const metrics = record.byQueryType.get(queryType);
     if (!metrics || metrics.totalRequests === 0) {
       // Fall back to overall rate
-      if (record.overall.totalRequests === 0) return 1.0;
+      if (record.overall.totalRequests === 0) {
+        return 1.0;
+      }
       return record.overall.successCount / record.overall.totalRequests;
     }
 
@@ -157,7 +161,9 @@ export class ModelPerformanceTracker {
    */
   getOverallSuccessRate(modelId: string): number {
     const record = this.records.get(modelId);
-    if (!record || record.overall.totalRequests === 0) return 1.0;
+    if (!record || record.overall.totalRequests === 0) {
+      return 1.0;
+    }
     return record.overall.successCount / record.overall.totalRequests;
   }
 
@@ -166,7 +172,9 @@ export class ModelPerformanceTracker {
    */
   isModelInFailureState(modelId: string, queryType?: QueryType): boolean {
     const record = this.records.get(modelId);
-    if (!record) return false;
+    if (!record) {
+      return false;
+    }
 
     if (queryType) {
       const metrics = record.byQueryType.get(queryType);
@@ -184,12 +192,16 @@ export class ModelPerformanceTracker {
    */
   getReliabilityScore(modelId: string, queryType?: QueryType): number {
     const record = this.records.get(modelId);
-    if (!record) return 1.0; // Optimistic default for unknown models
+    if (!record) {
+      return 1.0;
+    } // Optimistic default for unknown models
 
     const metrics = queryType ? record.byQueryType.get(queryType) : undefined;
     const targetMetrics = metrics ?? record.overall;
 
-    if (targetMetrics.totalRequests === 0) return 1.0;
+    if (targetMetrics.totalRequests === 0) {
+      return 1.0;
+    }
 
     const now = Date.now();
     const successRate = targetMetrics.successCount / targetMetrics.totalRequests;
@@ -212,7 +224,7 @@ export class ModelPerformanceTracker {
    * Returns model IDs sorted by reliability score (highest first).
    */
   rankModelsByReliability(modelIds: string[], queryType?: QueryType): string[] {
-    return [...modelIds].sort((a, b) => {
+    return [...modelIds].toSorted((a, b) => {
       const scoreA = this.getReliabilityScore(a, queryType);
       const scoreB = this.getReliabilityScore(b, queryType);
       return scoreB - scoreA; // Higher score first
@@ -255,7 +267,9 @@ export class ModelPerformanceTracker {
     byQueryType: Record<QueryType, { successRate: number; requests: number }>;
   } | null {
     const record = this.records.get(modelId);
-    if (!record) return null;
+    if (!record) {
+      return null;
+    }
 
     const byQueryType: Record<QueryType, { successRate: number; requests: number }> = {} as Record<
       QueryType,
@@ -418,10 +432,18 @@ export function inferQueryType(opts: {
   hasThinking?: boolean;
   isCodeRelated?: boolean;
 }): QueryType {
-  if (opts.hasTools) return "tool_use";
-  if (opts.hasImages) return "vision";
-  if (opts.hasThinking) return "reasoning";
-  if (opts.isCodeRelated) return "code";
+  if (opts.hasTools) {
+    return "tool_use";
+  }
+  if (opts.hasImages) {
+    return "vision";
+  }
+  if (opts.hasThinking) {
+    return "reasoning";
+  }
+  if (opts.isCodeRelated) {
+    return "code";
+  }
   return "general";
 }
 

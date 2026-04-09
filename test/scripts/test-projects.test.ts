@@ -274,7 +274,7 @@ describe("scripts/test-projects full-suite sharding", () => {
       "vitest.infra.config.ts",
       "vitest.hooks.config.ts",
       "vitest.acp.config.ts",
-      "vitest.runtime-config.config.ts",
+      "vitest.runtime.config.ts",
       "vitest.secrets.config.ts",
       "vitest.logging.config.ts",
       "vitest.process.config.ts",

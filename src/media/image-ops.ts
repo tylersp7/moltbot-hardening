@@ -48,7 +48,9 @@ async function getFromImageCache(cacheKey: string): Promise<ImageCacheEntry | nu
       fs.stat(dataPath).catch(() => null),
     ]);
 
-    if (!metaStat || !dataStat) return null;
+    if (!metaStat || !dataStat) {
+      return null;
+    }
 
     // Check TTL
     const now = Date.now();
@@ -97,7 +99,7 @@ async function putToImageCache(cacheKey: string, entry: ImageCacheEntry): Promis
           return { file, mtime: stat?.mtimeMs ?? 0 };
         }),
       );
-      const sorted = stats.sort((a, b) => a.mtime - b.mtime);
+      const sorted = stats.toSorted((a, b) => a.mtime - b.mtime);
       // Delete oldest 10%
       const toDelete = sorted.slice(0, Math.ceil(IMAGE_CACHE_MAX_ENTRIES / 10));
       await Promise.all(
@@ -137,7 +139,9 @@ export async function cleanImageCache(): Promise<void> {
       entries.map(async (file) => {
         const full = path.join(cacheDir, file);
         const stat = await fs.stat(full).catch(() => null);
-        if (!stat) return;
+        if (!stat) {
+          return;
+        }
         if (now - stat.mtimeMs > IMAGE_CACHE_TTL_MS) {
           await fs.rm(full).catch(() => {});
         }

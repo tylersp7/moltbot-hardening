@@ -42,7 +42,7 @@ import { createPluginSdkLightVitestConfig } from "../vitest.plugin-sdk-light.con
 import { createPluginSdkVitestConfig } from "../vitest.plugin-sdk.config.ts";
 import { createPluginsVitestConfig } from "../vitest.plugins.config.ts";
 import { createProcessVitestConfig } from "../vitest.process.config.ts";
-import { createRuntimeConfigVitestConfig } from "../vitest.runtime-config.config.ts";
+import { createRuntimeConfigVitestConfig } from "../vitest.runtime.config.ts";
 import { createScopedVitestConfig, resolveVitestIsolation } from "../vitest.scoped-config.ts";
 import { createSecretsVitestConfig } from "../vitest.secrets.config.ts";
 import { createSharedCoreVitestConfig } from "../vitest.shared-core.config.ts";

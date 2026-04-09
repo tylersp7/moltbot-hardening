@@ -267,7 +267,7 @@ export const sharedVitestConfig = {
       "vitest.utils.config.ts",
       "vitest.unit.config.ts",
       "vitest.unit-paths.mjs",
-      "vitest.runtime-config.config.ts",
+      "vitest.runtime.config.ts",
       "vitest.secrets.config.ts",
       "vitest.plugin-sdk.config.ts",
       "vitest.plugins.config.ts",

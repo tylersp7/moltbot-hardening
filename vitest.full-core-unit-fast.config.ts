@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import { resolveVitestProjectConfigs } from "./vitest.project-config-loader.ts";
 import { sharedVitestConfig } from "./vitest.shared.config.ts";
 
 export default defineConfig({
@@ -6,6 +7,6 @@ export default defineConfig({
   test: {
     ...sharedVitestConfig.test,
     runner: undefined,
-    projects: ["vitest.unit-fast.config.ts"],
+    projects: resolveVitestProjectConfigs(["vitest.unit-fast.config.ts"]),
   },
 });

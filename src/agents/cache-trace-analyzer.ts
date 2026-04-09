@@ -66,10 +66,14 @@ type ParsedEvent = CacheTraceEvent & { _parsed: true };
  */
 function parseTraceLine(line: string): ParsedEvent | null {
   const trimmed = line.trim();
-  if (!trimmed) return null;
+  if (!trimmed) {
+    return null;
+  }
   try {
     const event = JSON.parse(trimmed) as CacheTraceEvent;
-    if (!event.stage || !event.ts) return null;
+    if (!event.stage || !event.ts) {
+      return null;
+    }
     return { ...event, _parsed: true };
   } catch {
     return null;
@@ -96,7 +100,9 @@ export async function readCacheTraceFile(filePath: string): Promise<ParsedEvent[
 
   for await (const line of rl) {
     const event = parseTraceLine(line);
-    if (event) events.push(event);
+    if (event) {
+      events.push(event);
+    }
   }
 
   return events;
@@ -128,9 +134,15 @@ export function analyzeCacheTraceEvents(events: ParsedEvent[]): CacheAnalysisSum
 
   for (const event of events) {
     // Track runs and sessions
-    if (event.runId) runs.add(event.runId);
-    if (event.sessionId) sessions.add(event.sessionId);
-    if (event.ts) timestamps.push(event.ts);
+    if (event.runId) {
+      runs.add(event.runId);
+    }
+    if (event.sessionId) {
+      sessions.add(event.sessionId);
+    }
+    if (event.ts) {
+      timestamps.push(event.ts);
+    }
 
     // Track stages
     const stage = event.stage as string;
@@ -146,7 +158,9 @@ export function analyzeCacheTraceEvents(events: ParsedEvent[]): CacheAnalysisSum
       };
     }
     const ps = providerStats[provider];
-    if (event.runId) ps.runs.add(event.runId);
+    if (event.runId) {
+      ps.runs.add(event.runId);
+    }
 
     // Track message fingerprints
     if (event.messageFingerprints) {
@@ -189,7 +203,9 @@ export function analyzeCacheTraceEvents(events: ParsedEvent[]): CacheAnalysisSum
   for (const [provider, stats] of Object.entries(providerStats)) {
     let providerRepeated = 0;
     for (const count of stats.fingerprints.values()) {
-      if (count > 1) providerRepeated += count - 1;
+      if (count > 1) {
+        providerRepeated += count - 1;
+      }
     }
     byProvider[provider] = {
       runs: stats.runs.size,
@@ -244,7 +260,9 @@ export async function analyzeCacheTrace(opts?: {
   }
 
   const events = await readCacheTraceFile(filePath);
-  if (events.length === 0) return null;
+  if (events.length === 0) {
+    return null;
+  }
 
   return analyzeCacheTraceEvents(events);
 }

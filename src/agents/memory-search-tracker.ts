@@ -246,8 +246,12 @@ export class MemorySearchTracker {
       const store = event.memoryStore ?? "default";
       const existing = storeStats.get(store) ?? { searches: 0, used: 0, scores: [] };
       existing.searches++;
-      if (event.resultsUsed) existing.used++;
-      if (event.topScores.length > 0) existing.scores.push(event.topScores[0]);
+      if (event.resultsUsed) {
+        existing.used++;
+      }
+      if (event.topScores.length > 0) {
+        existing.scores.push(event.topScores[0]);
+      }
       storeStats.set(store, existing);
     }
 

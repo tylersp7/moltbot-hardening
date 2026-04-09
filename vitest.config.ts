@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import { resolveVitestProjectConfigs } from "./vitest.project-config-loader.ts";
 import {
   resolveDefaultVitestPool,
   resolveLocalVitestMaxWorkers,
@@ -17,7 +18,7 @@ export const rootVitestProjects = [
   "vitest.gateway.config.ts",
   "vitest.hooks.config.ts",
   "vitest.acp.config.ts",
-  "vitest.runtime-config.config.ts",
+  "vitest.runtime.config.ts",
   "vitest.secrets.config.ts",
   "vitest.cli.config.ts",
   "vitest.commands-light.config.ts",
@@ -66,6 +67,6 @@ export default defineConfig({
   test: {
     ...sharedVitestConfig.test,
     runner: "./test/non-isolated-runner.ts",
-    projects: [...rootVitestProjects],
+    projects: resolveVitestProjectConfigs(rootVitestProjects),
   },
 });

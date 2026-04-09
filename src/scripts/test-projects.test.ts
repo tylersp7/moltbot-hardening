@@ -143,7 +143,7 @@ describe("test-projects args", () => {
   it("routes runtime config targets to the runtime-config config", () => {
     expect(buildVitestRunPlans(["src/config/sessions.test.ts"])).toEqual([
       {
-        config: "vitest.runtime-config.config.ts",
+        config: "vitest.runtime.config.ts",
         forwardedArgs: [],
         includePatterns: ["src/config/sessions.test.ts"],
         watchMode: false,
@@ -700,7 +700,7 @@ describe("test-projects args", () => {
       ]),
     ).toEqual([
       {
-        config: "vitest.runtime-config.config.ts",
+        config: "vitest.runtime.config.ts",
         forwardedArgs: ["-t", "mention"],
         includePatterns: ["src/config/config-misc.test.ts"],
         watchMode: false,
