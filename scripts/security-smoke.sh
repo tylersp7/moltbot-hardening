@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -L)"
+cd "$ROOT_DIR"
 
 echo "==> lint"
 node "$ROOT_DIR/scripts/run-core-oxlint.mjs"
