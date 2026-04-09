@@ -131,3 +131,9 @@ Recommended next step:
   - plugin install confirmation
   - host exec default policy
   - deploy-script ref pinning
+
+The current smoke command for these paths is:
+
+```bash
+./scripts/security-smoke.sh
+```

@@ -104,56 +104,29 @@ echo "Configuration complete"
 EOF
 
 echo ""
-echo "=== Step 5: Install PM2 ==="
-ssh "$SSH_HOST" bash << EOF
-set -e
-npm install -g pm2
-pm2 startup systemd -u \$USER --hp \$HOME || true
-EOF
-
-echo ""
-echo "=== Step 6: Create PM2 Ecosystem ==="
-ssh "$SSH_HOST" bash << EOF
-set -e
-cat > "$MOLTBOT_DIR/ecosystem.config.cjs" << 'PMEOF'
-module.exports = {
-  apps: [
-    {
-      name: 'moltbot-gateway',
-      script: 'dist/cli.js',
-      args: 'gateway run --bind loopback --port 18789',
-      cwd: '$MOLTBOT_DIR',
-      interpreter: 'node',
-      node_args: '--enable-source-maps',
-      instances: 1,
-      exec_mode: 'fork',
-      autorestart: true,
-      watch: false,
-      max_memory_restart: '500M',
-      log_date_format: 'YYYY-MM-DD HH:mm:ss.SSS',
-      error_file: '\$HOME/.pm2/logs/moltbot-gateway-error.log',
-      out_file: '\$HOME/.pm2/logs/moltbot-gateway-out.log',
-      combine_logs: true,
-      merge_logs: true,
-      env: {
-        NODE_ENV: 'production',
-        MOLTBOT_SECURITY_STRICT: '1',
-      },
-    },
-  ],
-};
-PMEOF
-EOF
-
-echo ""
-echo "=== Step 7: Start Gateway ==="
+echo "=== Step 5: Install Gateway Service ==="
 ssh "$SSH_HOST" bash << EOF
 set -e
 cd "$MOLTBOT_DIR"
-pm2 delete moltbot-gateway 2>/dev/null || true
-pm2 start ecosystem.config.cjs
-pm2 save
-pm2 list
+if [[ ! -d "/run/user/\$(id -u)" ]]; then
+    echo "Error: systemd user runtime directory is unavailable." >&2
+    echo "Run 'sudo loginctl enable-linger \$USER' once on the VPS, then retry." >&2
+    exit 1
+fi
+export XDG_RUNTIME_DIR="/run/user/\$(id -u)"
+export NODE_ENV=production
+export MOLTBOT_SECURITY_STRICT=1
+./dist/cli.js daemon install --force --runtime node --port 18789
+EOF
+
+echo ""
+echo "=== Step 6: Start Gateway Service ==="
+ssh "$SSH_HOST" bash << EOF
+set -e
+cd "$MOLTBOT_DIR"
+export XDG_RUNTIME_DIR="/run/user/\$(id -u)"
+./dist/cli.js daemon restart
+systemctl --user --no-pager --full status openclaw-gateway.service || true
 EOF
 
 echo ""
@@ -163,11 +136,15 @@ echo "Gateway running on $SSH_HOST:18789 (loopback only)"
 echo ""
 echo "Next steps:"
 echo "  1. Configure channels: ssh $SSH_HOST 'cd $MOLTBOT_DIR && ./dist/cli.js config set ...'"
-echo "  2. Check status: ssh $SSH_HOST 'cd $MOLTBOT_DIR && ./dist/cli.js channels status'"
-echo "  3. View logs: ssh $SSH_HOST 'pm2 logs moltbot-gateway'"
+echo "  2. Check status: ssh $SSH_HOST 'cd $MOLTBOT_DIR && ./dist/cli.js daemon status'"
+echo "  3. View logs: ssh $SSH_HOST 'journalctl --user -u openclaw-gateway.service -n 200 --no-pager'"
 echo ""
 echo "Security hardening enabled:"
 echo "  - MOLTBOT_SECURITY_STRICT=1 (audit on startup)"
 echo "  - Browser evaluate action blocked"
 echo "  - Plugin install requires confirmation"
 echo "  - npm lifecycle scripts disabled for plugins"
+echo ""
+echo "Runtime notes:"
+echo "  - Native systemd user service is used instead of PM2"
+echo "  - If deploy fails on first install, enable linger once: sudo loginctl enable-linger <user>"
