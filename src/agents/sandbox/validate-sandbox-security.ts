@@ -386,6 +386,26 @@ export function validateApparmorProfile(profile: string | undefined): void {
   }
 }
 
+export function validateBrowserCdpExposure(params: {
+  enabled?: boolean;
+  network?: string;
+  cdpSourceRange?: string;
+}): void {
+  if (params.enabled === false) {
+    return;
+  }
+  if (normalizeOptionalLowercaseString(params.network) !== "bridge") {
+    return;
+  }
+  if ((params.cdpSourceRange ?? "").trim()) {
+    return;
+  }
+  throw new Error(
+    'Sandbox security: browser network mode "bridge" requires sandbox.browser.cdpSourceRange. ' +
+      'Use a dedicated bridge network (recommended default: "openclaw-sandbox-browser") or set a CDP source range such as "172.21.0.1/32".',
+  );
+}
+
 export function validateSandboxSecurity(
   cfg: {
     binds?: string[];

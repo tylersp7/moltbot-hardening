@@ -235,6 +235,17 @@ export const SandboxBrowserSchema = z
           'Sandbox security: browser network mode "host" is blocked. Use "bridge" or a custom bridge network instead.',
       });
     }
+    if (
+      normalizeLowercaseStringOrEmpty(data.network ?? "") === "bridge" &&
+      !(data.cdpSourceRange ?? "").trim()
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["cdpSourceRange"],
+        message:
+          'Sandbox security: browser network mode "bridge" requires sandbox.browser.cdpSourceRange. Use a dedicated bridge network instead, or set a CDP source range such as "172.21.0.1/32".',
+      });
+    }
   })
   .strict()
   .optional();

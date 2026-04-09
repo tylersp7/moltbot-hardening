@@ -300,6 +300,22 @@ describe("sandbox browser binds config", () => {
     expect(res.ok).toBe(false);
   });
 
+  it("rejects bridge browser network without cdpSourceRange", () => {
+    const res = validateConfigObject({
+      agents: {
+        defaults: {
+          sandbox: {
+            browser: {
+              enabled: true,
+              network: "bridge",
+            },
+          },
+        },
+      },
+    });
+    expect(res.ok).toBe(false);
+  });
+
   it("rejects container namespace join in sandbox.browser config by default", () => {
     const res = validateConfigObject({
       agents: {

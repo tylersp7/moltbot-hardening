@@ -239,4 +239,18 @@ describe("ensureSandboxBrowser create args", () => {
     const labels = collectDockerFlagValues(createArgs ?? [], "--label");
     expect(labels).toContain(`openclaw.mountFormatVersion=${SANDBOX_MOUNT_FORMAT_VERSION}`);
   });
+
+  it("rejects literal bridge network without cdpSourceRange", async () => {
+    const cfg = buildConfig(false);
+    cfg.browser.network = "bridge";
+
+    await expect(
+      ensureSandboxBrowser({
+        scopeKey: "session:test",
+        workspaceDir: "/tmp/workspace",
+        agentWorkspaceDir: "/tmp/workspace",
+        cfg,
+      }),
+    ).rejects.toThrow(/requires sandbox\.browser\.cdpSourceRange/);
+  });
 });
