@@ -26,6 +26,7 @@ import type { ExecToolDetails } from "./bash-tools.exec-types.js";
 import { parseExecApprovalResultText } from "./exec-approval-result.js";
 import { normalizeTextForComparison } from "./pi-embedded-helpers.js";
 import { isMessagingTool, isMessagingToolSendAction } from "./pi-embedded-messaging.js";
+import { classifyToolError, getToolExecutionTracker } from "./tool-execution-tracker.js";
 import type {
   ToolCallSummary,
   ToolHandlerContext,
@@ -544,6 +545,7 @@ export function handleToolExecutionStart(
     // Track start time and args for after_tool_call hook.
     const startedAt = Date.now();
     toolStartData.set(buildToolStartKey(runId, toolCallId), { startTime: startedAt, args });
+    getToolExecutionTracker().startExecution(toolName, toolCallId);
 
     if (toolName === "read") {
       const record = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
@@ -768,6 +770,11 @@ export async function handleToolExecutionEnd(
   ctx.state.toolSummaryById.delete(toolCallId);
   if (isToolError) {
     const errorMessage = extractToolErrorMessage(sanitizedResult);
+    getToolExecutionTracker().recordFailure(
+      toolName,
+      classifyToolError(errorMessage ?? "unknown"),
+      toolCallId,
+    );
     ctx.state.lastToolError = {
       toolName,
       meta,
@@ -776,7 +783,10 @@ export async function handleToolExecutionEnd(
       mutatingAction: callSummary?.mutatingAction,
       actionFingerprint: callSummary?.actionFingerprint,
     };
-  } else if (ctx.state.lastToolError) {
+  } else {
+    getToolExecutionTracker().recordSuccess(toolName, toolCallId);
+  }
+  if (!isToolError && ctx.state.lastToolError) {
     // Keep unresolved mutating failures until the same action succeeds.
     if (ctx.state.lastToolError.mutatingAction) {
       if (

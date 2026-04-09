@@ -1,4 +1,5 @@
 import { resolveDefaultAgentId } from "../agents/agent-scope.js";
+import { getCacheTraceStats } from "../agents/cache-trace.js";
 import { resolveChannelDefaultAccountId } from "../channels/plugins/helpers.js";
 import { getChannelPlugin, listChannelPlugins } from "../channels/plugins/index.js";
 import type { ChannelAccountSnapshot, ChannelPlugin } from "../channels/plugins/types.js";
@@ -72,6 +73,7 @@ export type HealthSummary = {
       age: number | null;
     }>;
   };
+  cacheStats?: { hits: number; misses: number; hitRate: number };
 };
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -588,6 +590,7 @@ export async function getHealthSnapshot(params?: {
       count: sessions.count,
       recent: sessions.recent,
     },
+    cacheStats: getCacheTraceStats(),
   };
 
   return summary;

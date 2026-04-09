@@ -77,6 +77,16 @@ type CacheTraceConfig = {
 type CacheTraceWriter = QueuedFileWriter;
 
 const writers = new Map<string, CacheTraceWriter>();
+const cacheStats = { hits: 0, misses: 0 };
+
+export function getCacheTraceStats(): { hits: number; misses: number; hitRate: number } {
+  const total = cacheStats.hits + cacheStats.misses;
+  return {
+    hits: cacheStats.hits,
+    misses: cacheStats.misses,
+    hitRate: total > 0 ? cacheStats.hits / total : 0,
+  };
+}
 
 function resolveCacheTraceConfig(params: CacheTraceInit): CacheTraceConfig {
   const env = params.env ?? process.env;
@@ -103,6 +113,11 @@ function resolveCacheTraceConfig(params: CacheTraceInit): CacheTraceConfig {
 }
 
 function getWriter(filePath: string): CacheTraceWriter {
+  if (writers.has(filePath)) {
+    cacheStats.hits += 1;
+  } else {
+    cacheStats.misses += 1;
+  }
   return getQueuedFileWriter(writers, filePath);
 }
 

@@ -52,6 +52,10 @@ import {
   hasMeaningfulConversationContent,
   isRealConversationMessage,
 } from "../compaction-real-conversation.js";
+import {
+  createCompactionEventFromResult,
+  getCompactionQualityTracker,
+} from "../compaction-quality-tracker.js";
 import { resolveContextWindowInfo } from "../context-window-guard.js";
 import { formatUserTime, resolveUserTimeFormat, resolveUserTimezone } from "../date-time.js";
 import { DEFAULT_CONTEXT_TOKENS, DEFAULT_MODEL, DEFAULT_PROVIDER } from "../defaults.js";
@@ -1065,6 +1069,27 @@ export async function compactEmbeddedPiSessionDirect(
             fullSessionTokensBefore,
             estimateTokensFn: estimateTokens,
           });
+          const compactionDurationMs = Date.now() - compactStartedAt;
+          try {
+            const details = result.details as
+              | { messagesCompacted?: number; toolCallsCompacted?: number }
+              | undefined;
+            getCompactionQualityTracker().recordCompaction(
+              createCompactionEventFromResult({
+                sessionId: params.sessionId,
+                provider,
+                model: modelId,
+                success: true,
+                tokensBefore: observedTokenCount ?? result.tokensBefore,
+                tokensAfter,
+                messagesCompacted: details?.messagesCompacted,
+                toolCallsCompacted: details?.toolCallsCompacted,
+                durationMs: compactionDurationMs,
+              }),
+            );
+          } catch {
+            // Tracker recording is best-effort and must not affect compaction.
+          }
           const messageCountAfter = session.messages.length;
           const compactedCount = Math.max(0, messageCountCompactionInput - messageCountAfter);
           if (params.config && params.sessionKey && checkpointSnapshot) {
@@ -1101,7 +1126,7 @@ export async function compactEmbeddedPiSessionDirect(
               `[compaction-diag] end runId=${runId} sessionKey=${params.sessionKey ?? params.sessionId} ` +
                 `diagId=${diagId} trigger=${trigger} provider=${provider}/${modelId} ` +
                 `attempt=${attempt} maxAttempts=${maxAttempts} outcome=compacted reason=none ` +
-                `durationMs=${Date.now() - compactStartedAt} retrying=false ` +
+                `durationMs=${compactionDurationMs} retrying=false ` +
                 `post.messages=${postMetrics.messages} post.historyTextChars=${postMetrics.historyTextChars} ` +
                 `post.toolResultChars=${postMetrics.toolResultChars} post.estTokens=${postMetrics.estTokens ?? "unknown"} ` +
                 `delta.messages=${postMetrics.messages - preMetrics.messages} ` +
