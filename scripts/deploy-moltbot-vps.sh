@@ -8,21 +8,32 @@
 #   - SSH access configured in ~/.ssh/config
 #
 # Usage:
-#   ./scripts/deploy-moltbot-vps.sh <ssh-host>
+#   ./scripts/deploy-moltbot-vps.sh <ssh-host> [git-ref]
 #   ./scripts/deploy-moltbot-vps.sh moltbot-vps
+#   ./scripts/deploy-moltbot-vps.sh moltbot-vps HEAD
 
 set -euo pipefail
 
 SSH_HOST="${1:-}"
+DEPLOY_REF_INPUT="${2:-}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+DEFAULT_REPO_URL="https://github.com/openclaw/openclaw.git"
+REPO_URL="${MOLTBOT_REPO_URL:-$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || echo "$DEFAULT_REPO_URL")}"
+DEFAULT_DEPLOY_REF="$(git -C "$REPO_ROOT" symbolic-ref --short HEAD 2>/dev/null || echo "main")"
+DEPLOY_REF="${DEPLOY_REF_INPUT:-$DEFAULT_DEPLOY_REF}"
 
 if [[ -z "$SSH_HOST" ]]; then
-    echo "Usage: $0 <ssh-host>"
+    echo "Usage: $0 <ssh-host> [git-ref]"
     echo "Example: $0 moltbot-vps"
+    echo "Example: $0 moltbot-vps HEAD"
     exit 1
 fi
 
 echo "=== Moltbot VPS Deployment ==="
 echo "Target: $SSH_HOST"
+echo "Repo: $REPO_URL"
+echo "Ref: $DEPLOY_REF"
 echo ""
 
 # Test SSH connection
@@ -43,13 +54,14 @@ set -e
 if [ -d "$MOLTBOT_DIR" ]; then
     echo "Updating existing installation..."
     cd "$MOLTBOT_DIR"
-    git fetch origin main
-    git reset --hard origin/main
+    git remote set-url origin "$REPO_URL"
 else
     echo "Cloning repository..."
-    git clone https://github.com/moltbot/moltbot.git "$MOLTBOT_DIR"
+    git clone "$REPO_URL" "$MOLTBOT_DIR"
     cd "$MOLTBOT_DIR"
 fi
+git fetch --depth=1 origin "$DEPLOY_REF"
+git checkout --detach FETCH_HEAD
 EOF
 
 echo ""
@@ -57,7 +69,12 @@ echo "=== Step 2: Install Dependencies ==="
 ssh "$SSH_HOST" bash << EOF
 set -e
 cd "$MOLTBOT_DIR"
-npm install --omit=dev
+export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+if command -v corepack >/dev/null 2>&1; then
+    corepack enable >/dev/null 2>&1 || true
+fi
+pnpm --version >/dev/null 2>&1 || corepack prepare pnpm@10.32.1 --activate
+pnpm install --frozen-lockfile
 EOF
 
 echo ""
@@ -65,7 +82,7 @@ echo "=== Step 3: Build ==="
 ssh "$SSH_HOST" bash << EOF
 set -e
 cd "$MOLTBOT_DIR"
-npm run build
+pnpm build
 EOF
 
 echo ""

@@ -73,9 +73,13 @@ fi
 
 # Add to sudo group
 usermod -aG sudo "$NEW_USER"
-echo "$NEW_USER ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/$NEW_USER
-chmod 0440 /etc/sudoers.d/$NEW_USER
-echo "Added $NEW_USER to sudoers"
+rm -f "/etc/sudoers.d/$NEW_USER"
+echo "Added $NEW_USER to sudo group (password required for sudo)"
+
+echo ""
+echo "Set a local sudo password for $NEW_USER."
+echo "This password is used for sudo only; SSH password auth remains disabled."
+passwd "$NEW_USER"
 
 # 3. Configure SSH key for new user
 echo ""

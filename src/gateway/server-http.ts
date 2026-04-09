@@ -13,7 +13,7 @@ import { CANVAS_WS_PATH, handleA2uiHttpRequest } from "../canvas-host/a2ui.js";
 import type { CanvasHostHandler } from "../canvas-host/server.js";
 import { listBundledChannelPlugins } from "../channels/plugins/bundled.js";
 import { loadConfig } from "../config/config.js";
-import { handleMetricsHttpRequest } from "../infra/metrics-prometheus.js";
+import { handleMetricsHttpRequestWithOptions } from "../infra/metrics-prometheus.js";
 import type { createSubsystemLogger } from "../logging/subsystem.js";
 import { resolveHookExternalContentSource as resolveHookExternalContentSourceFromSession } from "../security/external-content.js";
 import { safeEqualSecret } from "../security/secret-equal.js";
@@ -787,12 +787,13 @@ export function createGatewayHttpServer(opts: {
     }
 
     try {
-      // Metrics endpoint (no auth required, read-only)
-      if (handleMetricsHttpRequest(req, res)) return;
-
       const configSnapshot = loadConfig();
       const trustedProxies = configSnapshot.gateway?.trustedProxies ?? [];
       const allowRealIpFallback = configSnapshot.gateway?.allowRealIpFallback === true;
+      const allowMetrics = isLocalDirectRequest(req, trustedProxies, allowRealIpFallback);
+      if (handleMetricsHttpRequestWithOptions(req, res, { enabled: allowMetrics })) {
+        return;
+      }
       const scopedCanvas = normalizeCanvasScopedUrl(req.url ?? "/");
       if (scopedCanvas.malformedScopedPath) {
         sendGatewayAuthFailure(res, { ok: false, reason: "unauthorized" });

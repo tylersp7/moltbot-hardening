@@ -201,7 +201,6 @@ function pruneSkippedStartupSecretSurfaces(config: OpenClawConfig): OpenClawConf
 }
 
 const logHealth = log.child("health");
-const logMedia = log.child("media");
 const logCron = log.child("cron");
 const logReload = log.child("reload");
 const logSecurity = log.child("security");
@@ -656,7 +655,7 @@ export async function startGatewayServer(
 
   // Always start Prometheus metrics (lightweight, no external deps)
   startPrometheusMetrics();
-  log.info("Prometheus metrics available at /metrics");
+  log.info("Prometheus metrics available at /metrics for local direct requests");
 
   // Start quota monitor for provider usage alerts (hourly by default)
   startQuotaMonitor();

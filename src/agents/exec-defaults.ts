@@ -95,7 +95,8 @@ export function resolveExecDefaults(params: {
     sandboxAvailable,
   });
   const approvalDefaults = loadExecApprovals().defaults;
-  const defaultSecurity = resolved.effectiveHost === "sandbox" ? "deny" : "full";
+  const defaultSecurity = resolved.effectiveHost === "sandbox" ? "deny" : "allowlist";
+  const defaultAsk = resolved.effectiveHost === "sandbox" ? "off" : "on-miss";
   return {
     host,
     effectiveHost: resolved.effectiveHost,
@@ -110,7 +111,7 @@ export function resolveExecDefaults(params: {
       agentExec?.ask ??
       globalExec?.ask ??
       approvalDefaults?.ask ??
-      "off",
+      defaultAsk,
     node: params.sessionEntry?.execNode ?? agentExec?.node ?? globalExec?.node,
     canRequestNode: isRequestedExecTargetAllowed({
       configuredTarget: host,

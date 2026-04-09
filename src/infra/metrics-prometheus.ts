@@ -281,7 +281,7 @@ function formatPrometheusMetrics(): string {
     lines.push(`# HELP ${name} Histogram metric`);
     lines.push(`# TYPE ${name} histogram`);
     for (const { labels, buckets, sum, count } of values) {
-      const sortedBuckets = [...buckets.entries()].sort((a, b) => a[0] - b[0]);
+      const sortedBuckets = [...buckets.entries()].toSorted((a, b) => a[0] - b[0]);
       let cumulative = 0;
       for (const [le, bucketCount] of sortedBuckets) {
         cumulative += bucketCount;
@@ -304,7 +304,9 @@ let unsubscribe: (() => void) | null = null;
  * Subscribes to diagnostic events and accumulates metrics.
  */
 export function startPrometheusMetrics(): void {
-  if (unsubscribe) return;
+  if (unsubscribe) {
+    return;
+  }
   gatewayStartTime = Date.now();
   unsubscribe = onDiagnosticEvent(handleDiagnosticEvent);
 }
@@ -333,8 +335,25 @@ export function resetPrometheusMetricsForTest(): void {
  * Returns true if the request was handled.
  */
 export function handleMetricsHttpRequest(req: IncomingMessage, res: ServerResponse): boolean {
+  return handleMetricsHttpRequestWithOptions(req, res, {});
+}
+
+export function handleMetricsHttpRequestWithOptions(
+  req: IncomingMessage,
+  res: ServerResponse,
+  opts: { enabled?: boolean },
+): boolean {
   const url = new URL(req.url ?? "/", "http://localhost");
-  if (url.pathname !== "/metrics") return false;
+  if (url.pathname !== "/metrics") {
+    return false;
+  }
+
+  if (opts.enabled === false) {
+    res.statusCode = 403;
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.end("Forbidden");
+    return true;
+  }
 
   if (req.method !== "GET") {
     res.statusCode = 405;

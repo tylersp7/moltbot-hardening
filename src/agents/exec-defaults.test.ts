@@ -80,8 +80,8 @@ describe("resolveExecDefaults", () => {
     ).toMatchObject({
       host: "auto",
       effectiveHost: "gateway",
-      security: "full",
-      ask: "off",
+      security: "allowlist",
+      ask: "on-miss",
     });
   });
 

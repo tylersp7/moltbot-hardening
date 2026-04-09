@@ -87,6 +87,7 @@ if [[ "${RENDERER_PROCESS_LIMIT}" =~ ^[0-9]+$ && "${RENDERER_PROCESS_LIMIT}" -gt
 fi
 
 if [[ "${ALLOW_NO_SANDBOX}" == "1" ]]; then
+  echo "warning: Chromium sandbox disabled inside browser container; rely on container isolation only." >&2
   CHROME_ARGS+=(
     "--no-sandbox"
     "--disable-setuid-sandbox"
@@ -106,6 +107,8 @@ done
 SOCAT_LISTEN_ADDR="TCP-LISTEN:${CDP_PORT},fork,reuseaddr,bind=0.0.0.0"
 if [[ -n "${CDP_SOURCE_RANGE}" ]]; then
   SOCAT_LISTEN_ADDR="${SOCAT_LISTEN_ADDR},range=${CDP_SOURCE_RANGE}"
+else
+  echo "warning: CDP bridge allows any in-container source; keep host publishing loopback-only or set OPENCLAW_BROWSER_CDP_SOURCE_RANGE." >&2
 fi
 socat "${SOCAT_LISTEN_ADDR}" "TCP:127.0.0.1:${CHROME_CDP_PORT}" &
 

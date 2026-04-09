@@ -5,6 +5,7 @@ import {
   stopPrometheusMetrics,
   resetPrometheusMetricsForTest,
   handleMetricsHttpRequest,
+  handleMetricsHttpRequestWithOptions,
 } from "./metrics-prometheus.js";
 import { emitDiagnosticEvent, resetDiagnosticEventsForTest } from "./diagnostic-events.js";
 
@@ -61,7 +62,7 @@ describe("metrics-prometheus", () => {
     } as IncomingMessage;
 
     const res = {} as ServerResponse;
-    const handled = handleMetricsHttpRequest(req, res);
+    const handled = handleMetricsHttpRequestWithOptions(req, res, { enabled: true });
 
     expect(handled).toBe(false);
   });
@@ -89,7 +90,7 @@ describe("metrics-prometheus", () => {
       },
     });
 
-    const handled = handleMetricsHttpRequest(req, res);
+    const handled = handleMetricsHttpRequestWithOptions(req, res, { enabled: true });
 
     expect(handled).toBe(true);
     expect(statusCode).toBe(405);
@@ -125,7 +126,7 @@ describe("metrics-prometheus", () => {
       },
     } as unknown as ServerResponse;
 
-    handleMetricsHttpRequest(req, res);
+    handleMetricsHttpRequestWithOptions(req, res, { enabled: true });
 
     expect(body).toContain("moltbot_tokens_total");
     expect(body).toContain('type="input"');
@@ -164,7 +165,7 @@ describe("metrics-prometheus", () => {
       },
     } as unknown as ServerResponse;
 
-    handleMetricsHttpRequest(req, res);
+    handleMetricsHttpRequestWithOptions(req, res, { enabled: true });
 
     expect(body).toContain("moltbot_webhook_received_total");
     expect(body).toContain("moltbot_webhook_processed_total");
@@ -201,11 +202,42 @@ describe("metrics-prometheus", () => {
       },
     } as unknown as ServerResponse;
 
-    handleMetricsHttpRequest(req, res);
+    handleMetricsHttpRequestWithOptions(req, res, { enabled: true });
 
     expect(body).toContain("moltbot_messages_queued_total");
     expect(body).toContain("moltbot_messages_processed_total");
     expect(body).toContain("moltbot_message_duration_ms");
     expect(body).toContain("moltbot_queue_depth");
+  });
+
+  it("should reject disabled metrics access", () => {
+    const req = {
+      url: "/metrics",
+      method: "GET",
+      headers: {},
+    } as IncomingMessage;
+
+    let statusCode = 0;
+    let body = "";
+    const res = {
+      statusCode: 0,
+      setHeader: () => {},
+      end: (data: string) => {
+        body = data;
+      },
+    } as unknown as ServerResponse;
+
+    Object.defineProperty(res, "statusCode", {
+      get: () => statusCode,
+      set: (v: number) => {
+        statusCode = v;
+      },
+    });
+
+    const handled = handleMetricsHttpRequestWithOptions(req, res, { enabled: false });
+
+    expect(handled).toBe(true);
+    expect(statusCode).toBe(403);
+    expect(body).toBe("Forbidden");
   });
 });
