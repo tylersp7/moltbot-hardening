@@ -1,0 +1,48 @@
+{
+  // Copy into a local config file outside git and then tailor it.
+  gateway: {
+    bind: "loopback",
+    auth: {
+      mode: "token",
+      token: "replace-with-a-long-random-token",
+    },
+  },
+
+  agents: {
+    defaults: {
+      skills: ["github", "weather"],
+      sandbox: {
+        enabled: true,
+        browser: {
+          network: "none",
+        },
+      },
+    },
+    list: [
+      {
+        id: "ops",
+        skills: ["github", "weather"],
+      },
+      {
+        id: "research",
+        skills: ["github"],
+        sandbox: {
+          enabled: true,
+          browser: {
+            network: "none",
+          },
+        },
+      },
+      {
+        id: "writer",
+        skills: [],
+      },
+    ],
+  },
+
+  skills: {
+    load: {
+      extraDirs: [],
+    },
+  },
+}
