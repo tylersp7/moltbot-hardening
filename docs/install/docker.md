@@ -103,7 +103,7 @@ docker build -t openclaw:local -f Dockerfile .
 docker compose run --rm --no-deps --entrypoint node openclaw-gateway \
   dist/index.js onboard --mode local --no-install-daemon
 docker compose run --rm --no-deps --entrypoint node openclaw-gateway \
-  dist/index.js config set --batch-json '[{"path":"gateway.mode","value":"local"},{"path":"gateway.bind","value":"lan"},{"path":"gateway.controlUi.allowedOrigins","value":["http://localhost:18789","http://127.0.0.1:18789"]}]'
+  dist/index.js config set --batch-json '[{"path":"gateway.mode","value":"local"},{"path":"gateway.bind","value":"loopback"}]'
 docker compose up -d openclaw-gateway
 ```
 
@@ -155,12 +155,12 @@ docker compose exec openclaw-gateway node dist/index.js health --token "$OPENCLA
 
 ### LAN vs loopback
 
-`scripts/docker/setup.sh` defaults `OPENCLAW_GATEWAY_BIND=lan` so host access to
-`http://127.0.0.1:18789` works with Docker port publishing.
+`scripts/docker/setup.sh` now defaults `OPENCLAW_GATEWAY_BIND=loopback`, which
+matches the hardened compose defaults and keeps the gateway local-only unless
+you explicitly relax it.
 
-- `lan` (default): host browser and host CLI can reach the published gateway port.
-- `loopback`: only processes inside the container network namespace can reach
-  the gateway directly.
+- `loopback` (default): safest local-only default.
+- `lan`: use only when you intentionally want broader host/LAN reachability.
 
 <Note>
 Use bind mode values in `gateway.bind` (`lan` / `loopback` / `custom` /
@@ -404,3 +404,5 @@ scripts/sandbox-setup.sh
 - [ClawDock](/install/clawdock) — Docker Compose community setup
 - [Updating](/install/updating) — keeping OpenClaw up to date
 - [Configuration](/gateway/configuration) — gateway configuration after install
+For a local macOS-focused workflow, see
+[Local macOS Container Setup](/install/local-macos-container).
